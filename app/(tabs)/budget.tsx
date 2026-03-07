@@ -41,9 +41,11 @@ export default function BudgetScreen() {
       .order('created_at', { ascending: false });
     const list = (data ?? []) as BudgetType[];
     setBudgets(list);
-    if (list.length && !selectedBudgetId) setSelectedBudgetId(list[0].id);
+    // Use functional update so we only auto-select the first budget once;
+    // subsequent loads (from useFocusEffect) keep the current selection.
+    setSelectedBudgetId((prev) => prev ?? list[0]?.id ?? null);
     setLoading(false);
-  }, [user?.id, selectedBudgetId]);
+  }, [user?.id]);
 
   const loadCategories = useCallback(async () => {
     if (!selectedBudgetId) {

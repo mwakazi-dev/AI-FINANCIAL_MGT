@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'expo-router';
 import {
   StyleSheet,
   ScrollView,
@@ -35,6 +36,7 @@ const SUGGESTIONS = [
 export default function ChatScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
+  const router = useRouter();
   const { user } = useAuth();
   const canPersist = !!user?.id;
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -44,6 +46,7 @@ export default function ChatScreen() {
   const [loading, setLoading] = useState(false);
   const [pendingBudget, setPendingBudget] = useState<PendingBudget | null>(null);
   const [savingBudget, setSavingBudget] = useState(false);
+  const [budgetSaved, setBudgetSaved] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
 
   const loadSessions = useCallback(async () => {
@@ -214,16 +217,23 @@ export default function ChatScreen() {
     setSavingBudget(false);
     setPendingBudget(null);
 
-    const confirmMsg: ChatMessageType = {
-      id: '', session_id: currentSessionId ?? 'local', role: 'assistant',
-      content: result.success
-        ? `✅ Budget **${pendingBudget.budget.name}** has been saved! Go to the **Budget** tab to see it and track your spending.`
-        : `❌ Couldn't save the budget: ${result.error}. Please try again.`,
-      metadata: null, created_at: new Date().toISOString(),
-    };
-    appendMessage(confirmMsg);
-    if (canPersist && currentSessionId) {
-      await persistMessage(currentSessionId, 'assistant', confirmMsg.content);
+    if (result.success) {
+      setBudgetSaved(true);
+      const confirmMsg: ChatMessageType = {
+        id: '', session_id: currentSessionId ?? 'local', role: 'assistant',
+        content: `✅ **${pendingBudget.budget.name}** has been saved with ${pendingBudget.budget.categories.length} categories!`,
+        metadata: null, created_at: new Date().toISOString(),
+      };
+      appendMessage(confirmMsg);
+      if (canPersist && currentSessionId) {
+        await persistMessage(currentSessionId, 'assistant', confirmMsg.content);
+      }
+    } else {
+      appendMessage({
+        id: '', session_id: currentSessionId ?? 'local', role: 'assistant',
+        content: `❌ Couldn't save the budget: ${result.error}. Please try again.`,
+        metadata: null, created_at: new Date().toISOString(),
+      });
     }
   };
 
@@ -353,6 +363,18 @@ export default function ChatScreen() {
             </View>
           </View>
         )}
+
+        {/* Go to Budget tab button after successful save */}
+        {budgetSaved && !pendingBudget && (
+          <Pressable
+            style={[styles.goToBudgetBtn, { backgroundColor: colors.tint }]}
+            onPress={() => {
+              setBudgetSaved(false);
+              router.push('/(tabs)/budget');
+            }}>
+            <Text style={styles.goToBudgetText}>View Budget Tab →</Text>
+          </Pressable>
+        )}
       </ScrollView>
 
       <View style={[styles.inputWrap, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
@@ -426,6 +448,14 @@ const styles = StyleSheet.create({
   },
   budgetDismissText: { fontWeight: '600', fontSize: 15 },
 
+  goToBudgetBtn: {
+    marginHorizontal: 4,
+    marginBottom: 12,
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  goToBudgetText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   inputWrap: { flexDirection: 'row', alignItems: 'flex-end', padding: 12, borderTopWidth: 1, gap: 10 },
   input: {
     flex: 1, borderWidth: 1, borderRadius: 22,
