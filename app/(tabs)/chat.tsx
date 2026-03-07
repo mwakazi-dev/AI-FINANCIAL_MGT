@@ -7,6 +7,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { View, Text } from '@/components/Themed';
 import { useColorScheme } from '@/components/useColorScheme';
@@ -16,11 +17,17 @@ import { supabase } from '@/lib/supabase';
 import { sendChatMessage } from '@/lib/ai';
 import { parseAddWidgetIntent, createWidget, getWidgetTitle } from '@/lib/dashboard';
 import { buildFinancialContext, handleLocalQuery } from '@/lib/userContext';
+import {
+  isBudgetCreationIntent,
+  generateBudgetPlan,
+  saveBudgetToSupabase,
+  type PendingBudget,
+} from '@/lib/budgetAgent';
 import type { ChatMessage as ChatMessageType, ChatSession } from '@/types/database';
 
 const SUGGESTIONS = [
   "What's my balance?",
-  'Show my spending',
+  'Create a budget for me',
   'Give me investment advice',
   'Add income vs expenses widget',
 ];
@@ -35,13 +42,12 @@ export default function ChatScreen() {
   const [messages, setMessages] = useState<ChatMessageType[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [pendingBudget, setPendingBudget] = useState<PendingBudget | null>(null);
+  const [savingBudget, setSavingBudget] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
 
   const loadSessions = useCallback(async () => {
-    if (!canPersist) {
-      setSessions([]);
-      return;
-    }
+    if (!canPersist) { setSessions([]); return; }
     const { data } = await supabase
       .from('chat_sessions')
       .select('*')
@@ -59,18 +65,15 @@ export default function ChatScreen() {
     setMessages(data ?? []);
   }, []);
 
-  useEffect(() => {
-    loadSessions();
-  }, [loadSessions]);
-
+  useEffect(() => { loadSessions(); }, [loadSessions]);
   useEffect(() => {
     if (currentSessionId) loadMessages(currentSessionId);
     else setMessages([]);
   }, [currentSessionId, loadMessages]);
 
   const startNewSession = async () => {
+    setPendingBudget(null);
     if (!canPersist || !user?.id) {
-      // Local, in-memory session when Supabase auth isn't configured.
       setCurrentSessionId('local');
       setMessages([]);
       return;
@@ -85,6 +88,17 @@ export default function ChatScreen() {
     loadSessions();
   };
 
+  const appendMessage = (msg: ChatMessageType) =>
+    setMessages((prev) => [...prev, msg]);
+
+  const persistMessage = async (sessionId: string, role: string, content: string) => {
+    if (!canPersist) return;
+    await (supabase.from('chat_messages') as any).insert({ session_id: sessionId, role, content });
+    await (supabase.from('chat_sessions') as any)
+      .update({ updated_at: new Date().toISOString() })
+      .eq('id', sessionId);
+  };
+
   const sendMessage = async () => {
     const text = input.trim();
     if (!text || loading) return;
@@ -95,39 +109,25 @@ export default function ChatScreen() {
         .insert({ user_id: user.id, title: text.slice(0, 40) })
         .select('id')
         .single();
-      const newSessionId = (data as { id: string } | null)?.id;
-      if (newSessionId) {
-        sessionId = newSessionId;
-        setCurrentSessionId(newSessionId);
-        loadSessions();
-      }
+      const newId = (data as { id: string } | null)?.id;
+      if (newId) { sessionId = newId; setCurrentSessionId(newId); loadSessions(); }
     }
     if (!sessionId && !canPersist) {
-      // Local-only session id for non-authenticated use.
       sessionId = 'local';
       setCurrentSessionId('local');
     }
     if (!sessionId) return;
 
     setInput('');
-    const userMsg: ChatMessageType = {
-      id: '',
-      session_id: sessionId,
-      role: 'user',
-      content: text,
-      metadata: null,
-      created_at: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, userMsg]);
-    setLoading(true);
+    setPendingBudget(null);
 
-    if (canPersist) {
-      await (supabase.from('chat_messages') as any).insert({
-        session_id: sessionId,
-        role: 'user',
-        content: text,
-      });
-    }
+    const userMsg: ChatMessageType = {
+      id: '', session_id: sessionId, role: 'user',
+      content: text, metadata: null, created_at: new Date().toISOString(),
+    };
+    appendMessage(userMsg);
+    setLoading(true);
+    if (canPersist) await persistMessage(sessionId, 'user', text);
 
     const history = [...messages, userMsg].map((m) => ({
       role: m.role as 'user' | 'assistant',
@@ -136,6 +136,8 @@ export default function ChatScreen() {
 
     try {
       let reply: string;
+
+      // --- Widget creation intent ---
       const widgetIntent = canPersist && user?.id ? parseAddWidgetIntent(text) : null;
       if (widgetIntent && canPersist) {
         const created = await createWidget(user!.id, widgetIntent.kind, widgetIntent.config);
@@ -143,55 +145,95 @@ export default function ChatScreen() {
         reply = created
           ? `I've added "${title}" to your dashboard. Check your Home screen to see it.`
           : `I couldn't add the widget (you may already have it). Check your Home screen.`;
+
+      // --- Budget creation intent ---
+      } else if (canPersist && user?.id && isBudgetCreationIntent(text)) {
+        reply = "I'm building your budget plan — one moment…";
+        const assistantTyping: ChatMessageType = {
+          id: 'typing', session_id: sessionId, role: 'assistant',
+          content: reply, metadata: null, created_at: new Date().toISOString(),
+        };
+        appendMessage(assistantTyping);
+
+        let ctx;
+        try { ctx = await buildFinancialContext(user.id); } catch { /* ignore */ }
+        const plan = await generateBudgetPlan(history, ctx?.data ?? {
+          accounts: [], budgets: [], transactions: [], profile: null,
+          totalBalance: 0, currency: 'USD',
+        });
+
+        // Remove typing placeholder
+        setMessages((prev) => prev.filter((m) => m.id !== 'typing'));
+
+        if (plan) {
+          const currency = ctx?.data.currency ?? 'USD';
+          const catLines = plan.budget.categories
+            .map((c) => `• ${c.icon ?? ''} ${c.name}: ${currency} ${Number(c.planned_amount).toLocaleString()}`)
+            .join('\n');
+          reply = `Here's your **${plan.budget.name}**:\n\nTotal: ${currency} ${Number(plan.budget.total_amount).toLocaleString()}\n\n${catLines}\n\nShall I save this budget to your app?`;
+          setPendingBudget(plan);
+        } else {
+          reply = "I couldn't generate a budget plan. Please set your monthly income in Settings and try again.";
+        }
+
+      // --- General conversation with financial context ---
       } else {
-        // Try to answer locally from real data first
         let localAnswer: string | null = null;
         let systemPrompt: string | undefined;
-
         if (canPersist && user?.id) {
           try {
             const ctx = await buildFinancialContext(user.id);
             systemPrompt = ctx.systemPrompt;
             localAnswer = handleLocalQuery(text, ctx.data);
-          } catch {
-            // Context build failed — still send to AI without context
-          }
+          } catch { /* ignore */ }
         }
-
         reply = localAnswer ?? (await sendChatMessage(history, systemPrompt));
       }
+
       const assistantMsg: ChatMessageType = {
-        id: '',
-        session_id: sessionId,
-        role: 'assistant',
-        content: reply,
-        metadata: null,
-        created_at: new Date().toISOString(),
+        id: '', session_id: sessionId, role: 'assistant',
+        content: reply, metadata: null, created_at: new Date().toISOString(),
       };
-      setMessages((prev) => [...prev, assistantMsg]);
-      if (canPersist) {
-        await (supabase.from('chat_messages') as any).insert({
-          session_id: sessionId,
-          role: 'assistant',
-          content: reply,
-        });
-        await (supabase.from('chat_sessions') as any)
-          .update({ updated_at: new Date().toISOString() })
-          .eq('id', sessionId);
-      }
+      appendMessage(assistantMsg);
+      if (canPersist) await persistMessage(sessionId, 'assistant', reply);
     } catch {
-      const errMsg: ChatMessageType = {
-        id: '',
-        session_id: sessionId,
-        role: 'assistant',
-        content: "Sorry, I couldn't process that. Check your API key or try again.",
-        metadata: null,
-        created_at: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, errMsg]);
+      appendMessage({
+        id: '', session_id: sessionId, role: 'assistant',
+        content: "Sorry, I couldn't process that. Please try again.",
+        metadata: null, created_at: new Date().toISOString(),
+      });
     } finally {
       setLoading(false);
     }
+  };
+
+  const confirmSaveBudget = async () => {
+    if (!pendingBudget || !user?.id) return;
+    setSavingBudget(true);
+    const result = await saveBudgetToSupabase(user.id, pendingBudget.budget);
+    setSavingBudget(false);
+    setPendingBudget(null);
+
+    const confirmMsg: ChatMessageType = {
+      id: '', session_id: currentSessionId ?? 'local', role: 'assistant',
+      content: result.success
+        ? `✅ Budget **${pendingBudget.budget.name}** has been saved! Go to the **Budget** tab to see it and track your spending.`
+        : `❌ Couldn't save the budget: ${result.error}. Please try again.`,
+      metadata: null, created_at: new Date().toISOString(),
+    };
+    appendMessage(confirmMsg);
+    if (canPersist && currentSessionId) {
+      await persistMessage(currentSessionId, 'assistant', confirmMsg.content);
+    }
+  };
+
+  const dismissBudget = () => {
+    setPendingBudget(null);
+    appendMessage({
+      id: '', session_id: currentSessionId ?? 'local', role: 'assistant',
+      content: "No problem — the budget plan was discarded. Let me know if you'd like a different one.",
+      metadata: null, created_at: new Date().toISOString(),
+    });
   };
 
   const showSuggestions = !currentSessionId || messages.length === 0;
@@ -201,34 +243,27 @@ export default function ChatScreen() {
       style={[styles.container, { backgroundColor: colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={90}>
+
       {sessions.length > 0 && (
         <ScrollView
           horizontal
           style={[styles.sessionStrip, { borderBottomColor: colors.border }]}
           contentContainerStyle={styles.sessionStripContent}
           showsHorizontalScrollIndicator={false}>
-          <Pressable
-            style={[styles.sessionChip, { backgroundColor: colors.tint }]}
-            onPress={startNewSession}>
+          <Pressable style={[styles.sessionChip, { backgroundColor: colors.tint }]} onPress={startNewSession}>
             <Text style={styles.sessionChipText}>+ New</Text>
           </Pressable>
           {sessions.map((s) => (
             <Pressable
               key={s.id}
-              style={[
-                styles.sessionChip,
-                {
-                  backgroundColor: currentSessionId === s.id ? colors.tint + '30' : colors.card,
-                  borderColor: colors.border,
-                },
-              ]}
+              style={[styles.sessionChip, {
+                backgroundColor: currentSessionId === s.id ? colors.tint + '30' : colors.card,
+                borderColor: colors.border,
+              }]}
               onPress={() => setCurrentSessionId(s.id)}>
-              <Text
-                style={[
-                  styles.sessionChipText,
-                  { color: currentSessionId === s.id ? colors.text : colors.textSecondary },
-                ]}
-                numberOfLines={1}>
+              <Text style={[styles.sessionChipText, {
+                color: currentSessionId === s.id ? colors.text : colors.textSecondary,
+              }]} numberOfLines={1}>
                 {s.title || 'Chat'}
               </Text>
             </Pressable>
@@ -242,6 +277,7 @@ export default function ChatScreen() {
         contentContainerStyle={styles.messagesContent}
         onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
         keyboardShouldPersistTaps="handled">
+
         {!currentSessionId && sessions.length === 0 && (
           <View style={styles.welcome}>
             <Text style={[styles.welcomeTitle, { color: colors.text }]}>AI Finance Agent</Text>
@@ -253,6 +289,7 @@ export default function ChatScreen() {
             </Pressable>
           </View>
         )}
+
         {showSuggestions && currentSessionId && (
           <View style={styles.suggestions}>
             {SUGGESTIONS.map((s, i) => (
@@ -265,34 +302,54 @@ export default function ChatScreen() {
             ))}
           </View>
         )}
+
         {messages.map((m) => (
-          <View
-            key={m.id || m.created_at}
-            style={[
-              styles.bubbleWrap,
-              m.role === 'user' ? styles.bubbleWrapUser : null,
+          <View key={m.id || m.created_at}
+            style={[styles.bubbleWrap, m.role === 'user' ? styles.bubbleWrapUser : null]}>
+            <View style={[styles.bubble,
+              m.role === 'user'
+                ? { backgroundColor: colors.tint }
+                : { backgroundColor: colors.card, borderColor: colors.border },
             ]}>
-            <View
-              style={[
-                styles.bubble,
-                m.role === 'user'
-                  ? { backgroundColor: colors.tint }
-                  : { backgroundColor: colors.card, borderColor: colors.border },
-              ]}>
-              <Text
-                style={[
-                  styles.bubbleText,
-                  { color: m.role === 'user' ? '#fff' : colors.text },
-                ]}>
+              <Text style={[styles.bubbleText, { color: m.role === 'user' ? '#fff' : colors.text }]}>
                 {m.content}
               </Text>
             </View>
           </View>
         ))}
+
         {loading && (
-          <View style={[styles.bubbleWrap, styles.bubbleWrapUser]}>
+          <View style={styles.bubbleWrap}>
             <View style={[styles.bubble, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <ActivityIndicator color={colors.tint} size="small" />
+            </View>
+          </View>
+        )}
+
+        {/* Budget approval card */}
+        {pendingBudget && !loading && (
+          <View style={[styles.budgetCard, { backgroundColor: colors.card, borderColor: colors.tint }]}>
+            <Text style={[styles.budgetCardTitle, { color: colors.text }]}>
+              💾 Save this budget?
+            </Text>
+            <Text style={[styles.budgetCardSub, { color: colors.textSecondary }]}>
+              {pendingBudget.budget.name} · {pendingBudget.budget.categories.length} categories
+            </Text>
+            <View style={styles.budgetCardActions}>
+              <Pressable
+                style={[styles.budgetConfirmBtn, { backgroundColor: colors.tint }]}
+                onPress={confirmSaveBudget}
+                disabled={savingBudget}>
+                {savingBudget
+                  ? <ActivityIndicator color="#fff" size="small" />
+                  : <Text style={styles.budgetConfirmText}>✓ Yes, save it</Text>}
+              </Pressable>
+              <Pressable
+                style={[styles.budgetDismissBtn, { borderColor: colors.border }]}
+                onPress={dismissBudget}
+                disabled={savingBudget}>
+                <Text style={[styles.budgetDismissText, { color: colors.textSecondary }]}>✕ Discard</Text>
+              </Pressable>
             </View>
           </View>
         )}
@@ -311,7 +368,7 @@ export default function ChatScreen() {
           maxLength={2000}
         />
         <Pressable
-          style={[styles.sendBtn, { backgroundColor: colors.tint }]}
+          style={[styles.sendBtn, { backgroundColor: (!input.trim() || loading) ? colors.border : colors.tint }]}
           onPress={sendMessage}
           disabled={!input.trim() || loading}>
           <Text style={styles.sendBtnText}>Send</Text>
@@ -323,72 +380,57 @@ export default function ChatScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  sessionStrip: {
-    borderBottomWidth: 1,
-    maxHeight: 48,
-  },
-  sessionStripContent: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 8,
-    alignItems: 'center',
-  },
-  sessionChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1,
-  },
+  sessionStrip: { borderBottomWidth: 1, maxHeight: 48 },
+  sessionStripContent: { paddingHorizontal: 12, paddingVertical: 8, gap: 8, alignItems: 'center' },
+  sessionChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
   sessionChipText: { fontSize: 14, fontWeight: '500', color: '#fff' },
   messagesScroll: { flex: 1 },
   messagesContent: { padding: 16, paddingBottom: 24 },
   welcome: { alignItems: 'center', paddingVertical: 40 },
   welcomeTitle: { fontSize: 22, fontWeight: '700', marginBottom: 8 },
   welcomeSub: { fontSize: 15, textAlign: 'center', marginBottom: 24, paddingHorizontal: 20 },
-  newChatBtn: {
-    paddingVertical: 14,
-    paddingHorizontal: 28,
-    borderRadius: 12,
-  },
+  newChatBtn: { paddingVertical: 14, paddingHorizontal: 28, borderRadius: 12 },
   newChatBtnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   suggestions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
-  suggestionChip: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    borderWidth: 1,
-  },
+  suggestionChip: { paddingVertical: 10, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1 },
   suggestionText: { fontSize: 14 },
   bubbleWrap: { marginBottom: 12, alignItems: 'flex-start' },
   bubbleWrapUser: { alignItems: 'flex-end' },
-  bubble: {
-    maxWidth: '85%',
-    padding: 14,
-    borderRadius: 18,
-    borderWidth: 1,
-  },
+  bubble: { maxWidth: '85%', padding: 14, borderRadius: 18, borderWidth: 1 },
   bubbleText: { fontSize: 15, lineHeight: 22 },
-  inputWrap: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    padding: 12,
-    borderTopWidth: 1,
-    gap: 10,
+
+  // Budget approval card
+  budgetCard: {
+    marginTop: 8,
+    marginBottom: 16,
+    borderRadius: 16,
+    borderWidth: 2,
+    padding: 18,
   },
-  input: {
+  budgetCardTitle: { fontSize: 17, fontWeight: '700', marginBottom: 4 },
+  budgetCardSub: { fontSize: 14, marginBottom: 16 },
+  budgetCardActions: { flexDirection: 'row', gap: 10 },
+  budgetConfirmBtn: {
     flex: 1,
+    paddingVertical: 13,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  budgetConfirmText: { color: '#fff', fontWeight: '600', fontSize: 15 },
+  budgetDismissBtn: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 12,
     borderWidth: 1,
-    borderRadius: 22,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    fontSize: 16,
-    maxHeight: 100,
+    alignItems: 'center',
   },
-  sendBtn: {
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    borderRadius: 22,
-    justifyContent: 'center',
+  budgetDismissText: { fontWeight: '600', fontSize: 15 },
+
+  inputWrap: { flexDirection: 'row', alignItems: 'flex-end', padding: 12, borderTopWidth: 1, gap: 10 },
+  input: {
+    flex: 1, borderWidth: 1, borderRadius: 22,
+    paddingHorizontal: 18, paddingVertical: 12, fontSize: 16, maxHeight: 100,
   },
+  sendBtn: { paddingVertical: 12, paddingHorizontal: 20, borderRadius: 22, justifyContent: 'center' },
   sendBtnText: { color: '#fff', fontWeight: '600', fontSize: 15 },
 });
