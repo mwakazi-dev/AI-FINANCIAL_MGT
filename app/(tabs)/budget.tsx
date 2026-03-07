@@ -132,7 +132,7 @@ export default function BudgetScreen() {
   );
 
   return (
-    <>
+    <View style={styles.container}>
     <ScrollView style={[styles.scroll, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 
@@ -359,11 +359,12 @@ export default function BudgetScreen() {
       )}
     </ScrollView>
     <UpgradeModal visible={showUpgrade} onClose={() => setShowUpgrade(false)} />
-    </>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  container: { flex: 1 },
   scroll: { flex: 1 },
   content: { paddingBottom: 48 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },

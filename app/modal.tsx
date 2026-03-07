@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   StyleSheet, TextInput, Pressable, Alert, Modal,
   FlatList, SafeAreaView, ScrollView, View, Text,
@@ -8,6 +8,8 @@ import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage, LANGUAGES, type LangCode } from '@/contexts/LanguageContext';
+import { getSubscriptionStatus } from '@/lib/subscription';
+import UpgradeModal from '@/components/UpgradeModal';
 import { supabase } from '@/lib/supabase';
 
 const CURRENCIES = [
@@ -46,6 +48,13 @@ export default function ModalScreen() {
   const [currencyPickerVisible, setCurrencyPickerVisible] = useState(false);
   const [langPickerVisible, setLangPickerVisible] = useState(false);
   const [search, setSearch] = useState('');
+  const [isPremium, setIsPremium] = useState(false);
+  const [showUpgrade, setShowUpgrade] = useState(false);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    getSubscriptionStatus(user.id).then(({ tier }) => setIsPremium(tier === 'premium'));
+  }, [user?.id]);
 
   const selectedCurrency = CURRENCIES.find((c) => c.code === currency);
   const filteredCurrencies = CURRENCIES.filter(
@@ -87,6 +96,34 @@ export default function ModalScreen() {
               </Text>
             </View>
           </View>
+        </View>
+
+        {/* Subscription */}
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
+          {t('subscription_plan')}
+        </Text>
+        <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Pressable
+            style={[styles.settingsRow, { borderBottomWidth: 0 }]}
+            onPress={() => !isPremium && setShowUpgrade(true)}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: isPremium ? (colors.tint ?? '#0D9488') + '30' : colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>{isPremium ? '👑' : '🆓'}</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('subscription_plan')}</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>
+                  {isPremium ? t('plan_premium') : t('plan_free')} — {isPremium ? 'Unlimited' : t('limit_reached_desc')}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.settingsChevronRow}>
+              <Text style={[styles.settingsCurrencyCode, { color: isPremium ? colors.tint : colors.textSecondary }]}>
+                {isPremium ? t('plan_premium') : t('premium_cta')}
+              </Text>
+              {!isPremium && <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>}
+            </View>
+          </Pressable>
         </View>
 
         {/* Finances section */}
@@ -181,6 +218,8 @@ export default function ModalScreen() {
           </Pressable>
         </View>
       </ScrollView>
+
+      <UpgradeModal visible={showUpgrade} onClose={() => setShowUpgrade(false)} />
 
       {/* ── Currency picker modal ── */}
       <Modal visible={currencyPickerVisible} animationType="slide" presentationStyle="pageSheet"

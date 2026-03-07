@@ -1,8 +1,10 @@
-import React from 'react';
-import { StyleSheet, View, Text, Pressable, Modal, ScrollView } from 'react-native';
+import React, { useState } from 'react';
+import { StyleSheet, View, Text, Pressable, Modal, ScrollView, ActivityIndicator, Alert, Linking, Platform } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { createCheckoutSession, createPortalSession } from '@/lib/subscriptionCheckout';
 
 interface UpgradeModalProps {
   visible: boolean;
@@ -15,6 +17,7 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const { t } = useLanguage();
+  const [loading, setLoading] = useState<'subscribe' | 'restore' | null>(null);
 
   const benefits = [
     t('premium_benefit_1'),
@@ -24,9 +27,54 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
     t('premium_benefit_5'),
   ];
 
-  const handleSubscribe = () => {
-    // TODO: open Stripe / RevenueCat / paywall URL
-    onClose();
+  const openUrl = async (url: string) => {
+    try {
+      if (Platform.OS === 'web') {
+        window.open(url, '_blank');
+      } else {
+        await WebBrowser.openBrowserAsync(url, { presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET });
+      }
+    } catch {
+      Linking.openURL(url);
+    }
+  };
+
+  const handleSubscribe = async () => {
+    setLoading('subscribe');
+    try {
+      const result = await createCheckoutSession();
+      setLoading(null);
+      if (result.error) {
+        Alert.alert(t('error'), result.error);
+        return;
+      }
+      if (result.url) {
+        onClose();
+        await openUrl(result.url);
+      }
+    } catch (e) {
+      setLoading(null);
+      Alert.alert(t('error'), e instanceof Error ? e.message : 'Something went wrong');
+    }
+  };
+
+  const handleRestore = async () => {
+    setLoading('restore');
+    try {
+      const result = await createPortalSession();
+      setLoading(null);
+      if (result.error) {
+        Alert.alert(t('error'), result.error);
+        return;
+      }
+      if (result.url) {
+        onClose();
+        await openUrl(result.url);
+      }
+    } catch (e) {
+      setLoading(null);
+      Alert.alert(t('error'), e instanceof Error ? e.message : 'Something went wrong');
+    }
   };
 
   return (
@@ -54,10 +102,17 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
             </View>
           </ScrollView>
           <View style={styles.actions}>
-            <Pressable style={[styles.ctaBtn, { backgroundColor: colors.tint }]} onPress={handleSubscribe}>
-              <Text style={styles.ctaBtnText}>{t('premium_cta')}</Text>
+            <Pressable
+              style={[styles.ctaBtn, { backgroundColor: colors.tint, opacity: loading ? 0.8 : 1 }]}
+              onPress={handleSubscribe}
+              disabled={!!loading}>
+              {loading === 'subscribe' ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <Text style={styles.ctaBtnText}>{t('premium_cta')}</Text>
+              )}
             </Pressable>
-            <Pressable style={styles.restoreBtn} onPress={onClose}>
+            <Pressable style={styles.restoreBtn} onPress={handleRestore} disabled={!!loading}>
               <Text style={[styles.restoreText, { color: colors.textSecondary }]}>{t('premium_restore')}</Text>
             </Pressable>
             <Pressable style={styles.closeBtn} onPress={onClose}>

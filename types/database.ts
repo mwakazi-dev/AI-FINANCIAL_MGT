@@ -15,6 +15,8 @@ export interface Database {
           subscription_tier: 'free' | 'premium';
           subscription_expires_at: string | null;
           last_invest_advice_at: string | null;
+          stripe_customer_id: string | null;
+          paystack_subscription_code: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -29,6 +31,8 @@ export interface Database {
           subscription_tier?: 'free' | 'premium';
           subscription_expires_at?: string | null;
           last_invest_advice_at?: string | null;
+          stripe_customer_id?: string | null;
+          paystack_subscription_code?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -43,6 +47,8 @@ export interface Database {
           subscription_tier?: 'free' | 'premium';
           subscription_expires_at?: string | null;
           last_invest_advice_at?: string | null;
+          stripe_customer_id?: string | null;
+          paystack_subscription_code?: string | null;
           created_at?: string;
           updated_at?: string;
         };

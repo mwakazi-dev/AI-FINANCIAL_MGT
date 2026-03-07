@@ -166,6 +166,9 @@ export const translations = {
     premium_price_year:  '$49/year (save 30%)',
     premium_cta:         'Subscribe',
     premium_restore:     'Restore purchase',
+    subscription_plan:   'Subscription',
+    plan_free:           'Free',
+    plan_premium:        'Premium',
   },
 
   sw: {
@@ -303,6 +306,9 @@ export const translations = {
     premium_price_year:  '$49/kwa mwaka',
     premium_cta:         'Jisajili',
     premium_restore:     'Rejesha ununuzi',
+    subscription_plan:   'Usajili',
+    plan_free:           'Bure',
+    plan_premium:        'Premium',
   },
 
   fr: {
@@ -440,6 +446,9 @@ export const translations = {
     premium_price_year:  '49 €/an',
     premium_cta:         'S\'abonner',
     premium_restore:     'Restaurer l\'achat',
+    subscription_plan:   'Abonnement',
+    plan_free:           'Gratuit',
+    plan_premium:        'Premium',
   },
 
   es: {
@@ -577,6 +586,9 @@ export const translations = {
     premium_price_year:  '49 €/año',
     premium_cta:         'Suscribirse',
     premium_restore:     'Restaurar compra',
+    subscription_plan:   'Suscripción',
+    plan_free:           'Gratis',
+    plan_premium:        'Premium',
   },
 
   pt: {
@@ -714,6 +726,9 @@ export const translations = {
     premium_price_year:  'R$ 49/ano',
     premium_cta:         'Assinar',
     premium_restore:     'Restaurar compra',
+    subscription_plan:   'Assinatura',
+    plan_free:           'Grátis',
+    plan_premium:        'Premium',
   },
 
   ar: {
@@ -851,6 +866,9 @@ export const translations = {
     premium_price_year:  '٤٩$/سنة',
     premium_cta:         'اشتراك',
     premium_restore:     'استعادة الشراء',
+    subscription_plan:   'الاشتراك',
+    plan_free:           'مجاني',
+    plan_premium:        'بريميوم',
   },
 } as const;
 

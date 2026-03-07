@@ -1,11 +1,12 @@
 import { useRouter, useFocusEffect } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, ScrollView, Pressable, View, Text } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { listWidgets, deleteWidget } from '@/lib/dashboard';
+import { getSubscriptionStatus } from '@/lib/subscription';
 import { supabase } from '@/lib/supabase';
 import type { DashboardWidget, BankAccount } from '@/types/database';
 import { DashboardWidgetRenderer } from '@/components/widgets';
@@ -26,6 +27,12 @@ export default function HomeScreen() {
   ];
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
+  const [isPremium, setIsPremium] = useState(false);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    getSubscriptionStatus(user.id).then(({ tier }) => setIsPremium(tier === 'premium'));
+  }, [user?.id]);
 
   const loadWidgets = useCallback(async () => {
     if (!user?.id) return;
@@ -67,7 +74,14 @@ export default function HomeScreen() {
       <View style={styles.headerRow}>
         <View>
           <Text style={[styles.greeting, { color: colors.textSecondary }]}>{greeting},</Text>
-          <Text style={[styles.name, { color: colors.text }]}>{displayName} 👋</Text>
+          <View style={styles.nameRow}>
+            <Text style={[styles.name, { color: colors.text }]}>{displayName} 👋</Text>
+            <View style={[styles.planBadge, { backgroundColor: isPremium ? (colors.tint ?? '#0D9488') : colors.border }]}>
+              <Text style={[styles.planBadgeText, { color: isPremium ? '#fff' : colors.textSecondary }]}>
+                {isPremium ? t('plan_premium') : t('plan_free')}
+              </Text>
+            </View>
+          </View>
         </View>
         <Pressable
           style={[styles.avatarBtn, { backgroundColor: colors.tint }]}
@@ -174,7 +188,10 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
   greeting: { fontSize: 14, fontWeight: '500' },
-  name: { fontSize: 22, fontWeight: '700', marginTop: 2 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2, flexWrap: 'wrap' },
+  name: { fontSize: 22, fontWeight: '700' },
+  planBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10 },
+  planBadgeText: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
   avatarBtn: {
     width: 42, height: 42, borderRadius: 21,
     alignItems: 'center', justifyContent: 'center',
