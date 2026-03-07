@@ -22,8 +22,8 @@ Then open iOS simulator, Android emulator, or web.
 ### 2. Supabase
 
 1. Create a project at [supabase.com](https://supabase.com).
-2. In SQL Editor, run the migrations:  
-   `supabase/migrations/001_initial.sql` then `supabase/migrations/002_bank_accounts.sql`.
+2. In SQL Editor, run the migrations in order:  
+   `001_initial.sql`, `002_bank_accounts.sql`, `003`–`005` (RLS fixes), then `006_account_transactions.sql` for account activity (deposits, withdrawals, transfers).
 3. **Email verification (recommended):** In **Authentication → Providers → Email**, turn **Confirm email** ON so new users must verify their email before they can log in.
 4. Copy project URL and anon key into `.env`:
 

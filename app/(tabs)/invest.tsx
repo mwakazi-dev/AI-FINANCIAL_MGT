@@ -180,7 +180,7 @@ const styles = StyleSheet.create({
   riskDot: { width: 8, height: 8, borderRadius: 4 },
   riskBadgeText: { fontSize: 13, fontWeight: '700', textTransform: 'capitalize' },
 
-  card: { marginHorizontal: 20, borderRadius: 20, borderWidth: 1, padding: 20, marginBottom: 16 },
+  card: { marginHorizontal: 20, borderRadius: 20, borderWidth: 1, padding: 20, marginBottom: 16, overflow: 'hidden' },
   cardTitle: { fontSize: 18, fontWeight: '700', marginBottom: 4 },
   cardSubtitle: { fontSize: 14, lineHeight: 20, marginBottom: 16 },
 

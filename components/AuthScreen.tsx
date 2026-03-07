@@ -127,7 +127,7 @@ export default function AuthScreen() {
 
           {mode === 'signup' && (
             <>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>{t('auth_password')} ✕2</Text>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>Confirm password</Text>
               <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
                 placeholder="••••••••" placeholderTextColor={colors.textSecondary}
                 value={confirmPassword} onChangeText={(t) => { setConfirmPassword(t); clearMessage(); }}

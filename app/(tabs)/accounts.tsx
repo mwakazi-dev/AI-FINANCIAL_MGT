@@ -1,7 +1,8 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   StyleSheet, ScrollView, View, Text, Pressable,
   TextInput, Alert, ActivityIndicator, Modal, SafeAreaView,
+  FlatList,
 } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
@@ -9,7 +10,15 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase, ensureSession } from '@/lib/supabase';
 import type { BankAccount } from '@/types/database';
+import type { AccountTransaction } from '@/types/database';
+import type { Budget } from '@/types/database';
 import { useFocusEffect } from 'expo-router';
+import {
+  fetchAllActivityForAccount,
+  addAccountTransaction,
+  deleteAccountTransaction,
+  type TransactionType,
+} from '@/lib/accountTransactions';
 
 const ACCOUNT_TYPES: { value: BankAccount['account_type']; label: string; emoji: string }[] = [
   { value: 'checking',   label: 'Checking',   emoji: '💳' },
@@ -20,6 +29,12 @@ const ACCOUNT_TYPES: { value: BankAccount['account_type']; label: string; emoji:
 ];
 
 const ACCOUNT_BG = ['#0D9488', '#7C3AED', '#2563EB', '#D97706', '#059669'];
+
+const TX_TYPES: { value: TransactionType; labelKey: 'tx_deposit' | 'tx_withdrawal' | 'tx_transfer'; emoji: string }[] = [
+  { value: 'deposit',    labelKey: 'tx_deposit',    emoji: '📥' },
+  { value: 'withdrawal', labelKey: 'tx_withdrawal', emoji: '📤' },
+  { value: 'transfer',  labelKey: 'tx_transfer',   emoji: '↔️' },
+];
 
 export default function AccountsScreen() {
   const colorScheme = useColorScheme();
@@ -36,15 +51,68 @@ export default function AccountsScreen() {
   const [currency, setCurrency] = useState(profile?.currency ?? 'USD');
   const [saving, setSaving] = useState(false);
 
-  const loadAccounts = useCallback(async () => {
-    if (!user?.id) { setAccounts([]); setLoading(false); return; }
+  // Account detail (activity) modal
+  const [selectedAccount, setSelectedAccount] = useState<BankAccount | null>(null);
+  const [transactions, setTransactions] = useState<AccountTransaction[]>([]);
+  const [linkedBudgets, setLinkedBudgets] = useState<Budget[]>([]);
+  const [loadingTx, setLoadingTx] = useState(false);
+  const [showTxForm, setShowTxForm] = useState(false);
+  const [txType, setTxType] = useState<TransactionType>('deposit');
+  const [txAmount, setTxAmount] = useState('');
+  const [txReference, setTxReference] = useState('');
+  const [txNote, setTxNote] = useState('');
+  const [txDate, setTxDate] = useState(new Date().toISOString().slice(0, 10));
+  const [txToAccountId, setTxToAccountId] = useState<string | null>(null);
+  const [savingTx, setSavingTx] = useState(false);
+
+  const loadAccounts = useCallback(async (): Promise<BankAccount[]> => {
+    if (!user?.id) { setAccounts([]); setLoading(false); return []; }
     const { data } = await (supabase as any).from('bank_accounts').select('*')
       .eq('user_id', user.id).order('created_at', { ascending: true });
-    setAccounts((data ?? []) as BankAccount[]);
+    const list = (data ?? []) as BankAccount[];
+    setAccounts(list);
     setLoading(false);
+    return list;
   }, [user?.id]);
 
   useFocusEffect(useCallback(() => { setLoading(true); loadAccounts(); }, [loadAccounts]));
+
+  const openDetail = (a: BankAccount) => {
+    setSelectedAccount(a);
+    setTransactions([]);
+    setShowTxForm(false);
+    setTxAmount(''); setTxReference(''); setTxNote('');
+    setTxDate(new Date().toISOString().slice(0, 10));
+    setTxToAccountId(null);
+  };
+
+  const loadTransactions = useCallback(async () => {
+    if (!selectedAccount?.id) return;
+    setLoadingTx(true);
+    const list = await fetchAllActivityForAccount(selectedAccount.id);
+    setTransactions(list);
+    setLoadingTx(false);
+  }, [selectedAccount?.id]);
+
+  const loadLinkedBudgets = useCallback(async () => {
+    if (!selectedAccount?.id || !user?.id) return;
+    const { data } = await (supabase as any).from('budgets').select('id, name').eq('bank_account_id', selectedAccount.id).eq('user_id', user.id);
+    setLinkedBudgets((data ?? []) as Budget[]);
+  }, [selectedAccount?.id, user?.id]);
+
+  useEffect(() => {
+    if (selectedAccount) {
+      loadTransactions();
+      loadLinkedBudgets();
+    } else {
+      setLinkedBudgets([]);
+    }
+  }, [selectedAccount, loadTransactions, loadLinkedBudgets]);
+
+  const closeDetail = () => {
+    setSelectedAccount(null);
+    loadAccounts();
+  };
 
   const openAdd = () => {
     setEditingId(null); setName(''); setAccountType('checking');
@@ -71,24 +139,81 @@ export default function AccountsScreen() {
       const { error } = await (supabase.from('bank_accounts') as any)
         .update({ name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD' })
         .eq('id', editingId).eq('user_id', user.id);
-      if (error) Alert.alert('Error', error.message);
+      if (error) Alert.alert(t('error'), error.message);
       else { closeForm(); loadAccounts(); }
     } else {
       const { error } = await (supabase.from('bank_accounts') as any)
         .insert({ user_id: user.id, name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD' });
-      if (error) Alert.alert('Error', error.message);
+      if (error) Alert.alert(t('error'), error.message);
       else { closeForm(); loadAccounts(); }
     }
     setSaving(false);
   };
 
   const remove = (id: string) => {
-    Alert.alert('Remove account', 'Are you sure?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: async () => {
+    Alert.alert(t('delete'), 'Are you sure?', [
+      { text: t('cancel'), style: 'cancel' },
+      { text: t('delete'), style: 'destructive', onPress: async () => {
         await supabase.from('bank_accounts').delete().eq('id', id).eq('user_id', user?.id ?? '');
         if (editingId === id) closeForm();
+        if (selectedAccount?.id === id) closeDetail();
         loadAccounts();
+      }},
+    ]);
+  };
+
+  const saveTransaction = async () => {
+    if (!selectedAccount || !user?.id) return;
+    const amount = parseFloat(txAmount);
+    if (isNaN(amount) || amount <= 0) {
+      Alert.alert(t('error'), 'Enter a valid amount');
+      return;
+    }
+    if (txType === 'transfer' && !txToAccountId) {
+      Alert.alert(t('error'), t('tx_to_account'));
+      return;
+    }
+    setSavingTx(true);
+    const result = await addAccountTransaction(user.id, {
+      bank_account_id: selectedAccount.id,
+      type: txType,
+      amount,
+      reference: txReference.trim() || null,
+      note: txNote.trim() || null,
+      transaction_date: txDate,
+      transfer_to_account_id: txType === 'transfer' ? txToAccountId : null,
+    });
+    setSavingTx(false);
+    if (result.success) {
+      setShowTxForm(false);
+      setTxAmount(''); setTxReference(''); setTxNote('');
+      setTxDate(new Date().toISOString().slice(0, 10));
+      setTxToAccountId(null);
+      const list = await loadAccounts();
+      if (selectedAccount) {
+        const updated = list.find((a) => a.id === selectedAccount.id);
+        if (updated) setSelectedAccount(updated);
+      }
+      loadTransactions();
+    } else {
+      Alert.alert(t('error'), result.error);
+    }
+  };
+
+  const removeTransaction = (tx: AccountTransaction) => {
+    if (!user?.id) return;
+    Alert.alert(t('delete'), 'Remove this transaction? Balance will be adjusted.', [
+      { text: t('cancel'), style: 'cancel' },
+      { text: t('delete'), style: 'destructive', onPress: async () => {
+        const result = await deleteAccountTransaction(user.id, tx.id);
+        if (result.success) {
+          const list = await loadAccounts();
+          if (selectedAccount) {
+            const updated = list.find((a) => a.id === selectedAccount.id);
+            if (updated) setSelectedAccount(updated);
+          }
+          loadTransactions();
+        } else Alert.alert(t('error'), result.error);
       }},
     ]);
   };
@@ -110,7 +235,6 @@ export default function AccountsScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 
-        {/* Header */}
         <View style={styles.pageHeader}>
           <Text style={[styles.pageTitle, { color: colors.text }]}>{t('accounts_title')}</Text>
           <Pressable style={[styles.addBtn, { backgroundColor: colors.tint }]} onPress={openAdd}>
@@ -118,7 +242,6 @@ export default function AccountsScreen() {
           </Pressable>
         </View>
 
-        {/* Total balance hero */}
         <View style={[styles.heroCard, { backgroundColor: colors.hero }]}>
           <Text style={[styles.heroLabel, { color: colors.heroText, opacity: 0.75 }]}>{t('accounts_total')}</Text>
           <Text style={[styles.heroAmount, { color: colors.heroText }]}>
@@ -135,34 +258,32 @@ export default function AccountsScreen() {
           <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <Text style={styles.emptyEmoji}>🏦</Text>
             <Text style={[styles.emptyTitle, { color: colors.text }]}>{t('accounts_empty')}</Text>
-            <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
-              {t('accounts_add')}
-            </Text>
+            <Text style={[styles.emptySub, { color: colors.textSecondary }]}>{t('accounts_add')}</Text>
             <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={openAdd}>
               <Text style={styles.primaryBtnText}>{t('accounts_add')}</Text>
             </Pressable>
           </View>
         ) : (
           accounts.map((a, idx) => {
-            const typeInfo = ACCOUNT_TYPES.find((t) => t.value === a.account_type) ?? ACCOUNT_TYPES[0];
+            const typeInfo = ACCOUNT_TYPES.find((x) => x.value === a.account_type) ?? ACCOUNT_TYPES[0];
             const cardBg = ACCOUNT_BG[idx % ACCOUNT_BG.length];
             const balPct = totalBalance > 0 ? (a.balance / totalBalance) * 100 : 0;
             return (
               <Pressable key={a.id} style={[styles.accountCard, { backgroundColor: cardBg }]}
-                onPress={() => openEdit(a)}>
+                onPress={() => openDetail(a)}>
                 <View style={styles.accountCardTop}>
                   <View style={styles.accountCardLeft}>
                     <Text style={styles.accountEmoji}>{typeInfo.emoji}</Text>
-                    <View>
-                      <Text style={styles.accountName}>{a.name}</Text>
+                    <View style={styles.accountCardLeftText}>
+                      <Text style={styles.accountName} numberOfLines={1} ellipsizeMode="tail">{a.name}</Text>
                       <Text style={styles.accountTypeLabel}>{typeInfo.label}</Text>
                     </View>
                   </View>
-                  <Pressable style={styles.accountEditBtn} onPress={() => remove(a.id)} hitSlop={12}>
-                    <Text style={styles.accountEditText}>✕</Text>
+                  <Pressable style={styles.accountEditBtn} onPress={() => openEdit(a)} hitSlop={12}>
+                    <Text style={styles.accountEditText}>✎</Text>
                   </Pressable>
                 </View>
-                <Text style={styles.accountBalance}>
+                <Text style={styles.accountBalance} numberOfLines={1} ellipsizeMode="tail">
                   {a.currency} {Number(a.balance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </Text>
                 <View style={styles.accountCardBottom}>
@@ -177,7 +298,7 @@ export default function AccountsScreen() {
         )}
       </ScrollView>
 
-      {/* Add/Edit bottom sheet modal */}
+      {/* Add/Edit account modal */}
       <Modal visible={showForm} animationType="slide" presentationStyle="pageSheet" onRequestClose={closeForm}>
         <SafeAreaView style={[styles.modalContainer, { backgroundColor: colors.background }]}>
           <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
@@ -188,13 +309,11 @@ export default function AccountsScreen() {
               <Text style={[styles.modalClose, { color: colors.tint }]}>{t('cancel')}</Text>
             </Pressable>
           </View>
-
           <ScrollView contentContainerStyle={styles.modalContent} keyboardShouldPersistTaps="handled">
             <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('accounts_name')}</Text>
             <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
               placeholder="e.g. NCBA Savings" placeholderTextColor={colors.textSecondary}
               value={name} onChangeText={setName} />
-
             <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('accounts_type')}</Text>
             <View style={styles.typeGrid}>
               {ACCOUNT_TYPES.map((acType) => {
@@ -212,22 +331,167 @@ export default function AccountsScreen() {
                 );
               })}
             </View>
-
             <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('accounts_balance')}</Text>
             <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
               placeholder="0.00" placeholderTextColor={colors.textSecondary}
               value={balance} onChangeText={setBalance} keyboardType="decimal-pad" />
-
             <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('currency')}</Text>
             <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
               placeholder="USD" placeholderTextColor={colors.textSecondary}
               value={currency} onChangeText={setCurrency} autoCapitalize="characters" />
-
             <Pressable style={[styles.saveBtn, { backgroundColor: colors.tint }]}
               onPress={save} disabled={saving}>
               {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>{t('save')}</Text>}
             </Pressable>
           </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Account detail (activity + record transaction) modal */}
+      <Modal visible={!!selectedAccount} animationType="slide" presentationStyle="pageSheet" onRequestClose={closeDetail}>
+        <SafeAreaView style={[styles.modalContainer, { backgroundColor: colors.background }]}>
+          <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.text }]} numberOfLines={1}>
+              {selectedAccount?.name}
+            </Text>
+            <Pressable onPress={closeDetail}>
+              <Text style={[styles.modalClose, { color: colors.tint }]}>{t('done')}</Text>
+            </Pressable>
+          </View>
+
+          {!showTxForm ? (
+            <>
+              <View style={[styles.detailBalanceCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <Text style={[styles.detailBalanceLabel, { color: colors.textSecondary }]}>{t('accounts_balance')}</Text>
+                <Text style={[styles.detailBalanceAmount, { color: colors.text }]}>
+                  {selectedAccount?.currency} {Number(selectedAccount?.balance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </Text>
+              </View>
+              {linkedBudgets.length > 0 && (
+                <View style={[styles.linkedBudgetsWrap, { backgroundColor: colors.tintMuted, borderColor: colors.tint }]}>
+                  <Text style={[styles.linkedBudgetsLabel, { color: colors.textSecondary }]}>{t('accounts_linked_budgets')}</Text>
+                  <Text style={[styles.linkedBudgetsNames, { color: colors.tint }]} numberOfLines={2} ellipsizeMode="tail">
+                    {linkedBudgets.map((b) => b.name).join(', ')}
+                  </Text>
+                </View>
+              )}
+              <View style={styles.detailSection}>
+                <View style={styles.detailSectionHeader}>
+                  <Text style={[styles.detailSectionTitle, { color: colors.text }]}>{t('tx_activity')}</Text>
+                  <Pressable style={[styles.recordTxBtn, { backgroundColor: colors.tint }]} onPress={() => setShowTxForm(true)}>
+                    <Text style={styles.recordTxBtnText}>+ {t('tx_add_record')}</Text>
+                  </Pressable>
+                </View>
+                {loadingTx ? (
+                  <ActivityIndicator color={colors.tint} style={{ marginVertical: 24 }} />
+                ) : transactions.length === 0 ? (
+                  <View style={[styles.txEmpty, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                    <Text style={styles.txEmptyEmoji}>📋</Text>
+                    <Text style={[styles.txEmptyText, { color: colors.text }]}>{t('tx_empty')}</Text>
+                    <Text style={[styles.txEmptyHint, { color: colors.textSecondary }]}>{t('tx_empty_hint')}</Text>
+                  </View>
+                ) : (
+                  <FlatList
+                    data={transactions}
+                    keyExtractor={(item) => item.id}
+                    scrollEnabled={false}
+                    renderItem={({ item }) => {
+                      const isIn = item.type === 'deposit' || (item.type === 'transfer' && item.transfer_to_account_id === selectedAccount?.id);
+                      const isOut = item.type === 'withdrawal' || (item.type === 'transfer' && item.bank_account_id === selectedAccount?.id);
+                      const sign = isIn ? '+' : (isOut ? '−' : '');
+                      const amountColor = isIn ? colors.positive : colors.negative;
+                      const desc = item.type === 'deposit' ? t('tx_deposit')
+                        : item.type === 'withdrawal' ? t('tx_withdrawal')
+                        : item.bank_account_id === selectedAccount?.id ? `→ ${accounts.find(x => x.id === item.transfer_to_account_id)?.name ?? t('tx_transfer')}`
+                        : `← ${accounts.find(x => x.id === item.bank_account_id)?.name ?? t('tx_transfer')}`;
+                      return (
+                        <Pressable
+                          style={[styles.txRow, { borderBottomColor: colors.border }]}
+                          onLongPress={() => removeTransaction(item)}>
+                          <View style={styles.txRowLeft}>
+                            <Text style={styles.txRowDesc} numberOfLines={1} ellipsizeMode="tail">{desc}</Text>
+                            <Text style={[styles.txRowMeta, { color: colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
+                              {item.transaction_date} {item.reference ? ` · ${item.reference}` : ''}
+                            </Text>
+                          </View>
+                          <Text style={[styles.txRowAmount, { color: amountColor }]} numberOfLines={1} ellipsizeMode="tail">
+                            {sign}{item.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </Text>
+                        </Pressable>
+                      );
+                    }}
+                  />
+                )}
+              </View>
+              {selectedAccount && (
+                <Pressable style={styles.deleteAccountWrap} onPress={() => remove(selectedAccount.id)}>
+                  <Text style={[styles.deleteAccountText, { color: colors.negative }]}>{t('delete')} account</Text>
+                </Pressable>
+              )}
+            </>
+          ) : (
+            <ScrollView contentContainerStyle={styles.txFormContent} keyboardShouldPersistTaps="handled">
+              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('tx_add_record')}</Text>
+              <View style={styles.txTypeRow}>
+                {TX_TYPES.map((opt) => (
+                  <Pressable
+                    key={opt.value}
+                    style={[styles.txTypeTile, {
+                      backgroundColor: txType === opt.value ? colors.tint + '20' : colors.card,
+                      borderColor: txType === opt.value ? colors.tint : colors.border,
+                    }]}
+                    onPress={() => setTxType(opt.value)}>
+                    <Text style={styles.txTypeEmoji}>{opt.emoji}</Text>
+                    <Text style={[styles.txTypeLabel, { color: txType === opt.value ? colors.tint : colors.text }]}>{t(opt.labelKey)}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              {txType === 'transfer' && (
+                <>
+                  <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('tx_to_account')}</Text>
+                  <View style={styles.transferAccountList}>
+                    {accounts.filter((x) => x.id !== selectedAccount?.id).map((acc) => (
+                      <Pressable
+                        key={acc.id}
+                        style={[styles.transferAccountItem, {
+                          backgroundColor: txToAccountId === acc.id ? colors.tint + '15' : colors.card,
+                          borderColor: txToAccountId === acc.id ? colors.tint : colors.border,
+                        }]}
+                        onPress={() => setTxToAccountId(acc.id)}>
+                        <Text style={[styles.transferAccountName, { color: colors.text }]}>{acc.name}</Text>
+                        <Text style={[styles.transferAccountBal, { color: colors.textSecondary }]}>
+                          {acc.currency} {Number(acc.balance).toLocaleString()}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              )}
+              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Amount</Text>
+              <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+                placeholder="0.00" placeholderTextColor={colors.textSecondary}
+                value={txAmount} onChangeText={setTxAmount} keyboardType="decimal-pad" />
+              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('tx_reference')}</Text>
+              <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+                placeholder="e.g. M-Pesa ref, Cheque #" placeholderTextColor={colors.textSecondary}
+                value={txReference} onChangeText={setTxReference} />
+              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('tx_note')}</Text>
+              <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+                placeholder="Optional" placeholderTextColor={colors.textSecondary}
+                value={txNote} onChangeText={setTxNote} />
+              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('tx_date')}</Text>
+              <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+                value={txDate} onChangeText={setTxDate} placeholder="YYYY-MM-DD" placeholderTextColor={colors.textSecondary} />
+              <View style={styles.txFormActions}>
+                <Pressable style={[styles.txFormCancel, { borderColor: colors.border }]} onPress={() => setShowTxForm(false)}>
+                  <Text style={[styles.txFormCancelText, { color: colors.textSecondary }]}>{t('cancel')}</Text>
+                </Pressable>
+                <Pressable style={[styles.txFormSave, { backgroundColor: colors.tint }]} onPress={saveTransaction} disabled={savingTx}>
+                  {savingTx ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.txFormSaveText}>{t('save')}</Text>}
+                </Pressable>
+              </View>
+            </ScrollView>
+          )}
         </SafeAreaView>
       </Modal>
     </View>
@@ -252,9 +516,10 @@ const styles = StyleSheet.create({
 
   heroCard: {
     marginHorizontal: 20, borderRadius: 24, padding: 24, marginBottom: 24,
+    overflow: 'hidden',
   },
   heroLabel: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
-  heroAmount: { fontSize: 36, fontWeight: '800', letterSpacing: -1, marginBottom: 6 },
+  heroAmount: { fontSize: 30, fontWeight: '800', letterSpacing: -1, marginBottom: 6 },
   heroSub: { fontSize: 13 },
 
   emptyCard: {
@@ -268,21 +533,22 @@ const styles = StyleSheet.create({
 
   accountCard: {
     marginHorizontal: 20, marginBottom: 16, borderRadius: 24, padding: 20,
+    overflow: 'hidden',
   },
-  accountCardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  accountCardLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  accountCardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, minWidth: 0 },
+  accountCardLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 },
+  accountCardLeftText: { flex: 1, minWidth: 0 },
   accountEmoji: { fontSize: 28, width: 40, textAlign: 'center' },
   accountName: { fontSize: 16, fontWeight: '700', color: '#fff' },
   accountTypeLabel: { fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
-  accountEditBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.2)', alignItems: 'center', justifyContent: 'center' },
+  accountEditBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.2)', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   accountEditText: { color: '#fff', fontSize: 14, fontWeight: '700' },
-  accountBalance: { fontSize: 28, fontWeight: '800', color: '#fff', letterSpacing: -0.5, marginBottom: 16 },
+  accountBalance: { fontSize: 24, fontWeight: '800', color: '#fff', letterSpacing: -0.5, marginBottom: 16 },
   accountCardBottom: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   accountBarTrack: { flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.25)', overflow: 'hidden' },
   accountBarFill: { height: 4, borderRadius: 2, backgroundColor: '#fff' },
   accountPct: { fontSize: 12, color: 'rgba(255,255,255,0.7)', minWidth: 60, textAlign: 'right' },
 
-  // Modal
   modalContainer: { flex: 1 },
   modalHeader: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
@@ -302,4 +568,41 @@ const styles = StyleSheet.create({
   typeLabel: { fontSize: 12, fontWeight: '600', textAlign: 'center' },
   saveBtn: { borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 20 },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
+
+  detailBalanceCard: { marginHorizontal: 20, marginTop: 16, marginBottom: 8, borderRadius: 16, borderWidth: 1, padding: 20, overflow: 'hidden' },
+  detailBalanceLabel: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
+  detailBalanceAmount: { fontSize: 24, fontWeight: '800' },
+  linkedBudgetsWrap: { marginHorizontal: 20, marginBottom: 12, borderRadius: 14, borderWidth: 1, padding: 12, overflow: 'hidden' },
+  linkedBudgetsLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
+  linkedBudgetsNames: { fontSize: 14, fontWeight: '600' },
+  detailSection: { flex: 1, paddingHorizontal: 20, paddingTop: 16 },
+  detailSectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  detailSectionTitle: { fontSize: 18, fontWeight: '700' },
+  recordTxBtn: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 14 },
+  recordTxBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  txEmpty: { borderRadius: 16, borderWidth: 1, borderStyle: 'dashed', padding: 24, alignItems: 'center', gap: 6 },
+  txEmptyEmoji: { fontSize: 32 },
+  txEmptyText: { fontSize: 16, fontWeight: '600' },
+  txEmptyHint: { fontSize: 13, textAlign: 'center' },
+  txRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, minWidth: 0 },
+  txRowLeft: { flex: 1, minWidth: 0, marginRight: 12 },
+  txRowDesc: { fontSize: 15, fontWeight: '600' },
+  txRowMeta: { fontSize: 12, marginTop: 2 },
+  txRowAmount: { fontSize: 15, fontWeight: '700', flexShrink: 0 },
+  txFormContent: { padding: 20, paddingBottom: 40 },
+  txTypeRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
+  txTypeTile: { flex: 1, borderRadius: 14, borderWidth: 1, padding: 14, alignItems: 'center', gap: 4 },
+  txTypeEmoji: { fontSize: 26 },
+  txTypeLabel: { fontSize: 13, fontWeight: '700' },
+  transferAccountList: { gap: 8, marginBottom: 16 },
+  transferAccountItem: { borderRadius: 14, borderWidth: 1, padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  transferAccountName: { fontSize: 15, fontWeight: '600' },
+  transferAccountBal: { fontSize: 13 },
+  txFormActions: { flexDirection: 'row', gap: 12, marginTop: 24 },
+  txFormCancel: { flex: 1, paddingVertical: 14, borderRadius: 14, borderWidth: 1, alignItems: 'center' },
+  txFormCancelText: { fontWeight: '700', fontSize: 15 },
+  txFormSave: { flex: 1, paddingVertical: 14, borderRadius: 14, alignItems: 'center' },
+  txFormSaveText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  deleteAccountWrap: { paddingVertical: 16, paddingHorizontal: 20, alignItems: 'center', marginTop: 8 },
+  deleteAccountText: { fontSize: 14, fontWeight: '600' },
 });

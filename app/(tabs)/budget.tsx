@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   StyleSheet, ScrollView, Pressable, TextInput,
-  ActivityIndicator, Alert, View, Text,
+  ActivityIndicator, Alert, View, Text, Modal, SafeAreaView,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useColorScheme } from '@/components/useColorScheme';
@@ -10,7 +10,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 import { getBudgetInsights, type BudgetInsight } from '@/lib/ai';
-import type { Budget as BudgetType, BudgetCategory } from '@/types/database';
+import type { Budget as BudgetType, BudgetCategory, BankAccount } from '@/types/database';
 
 export default function BudgetScreen() {
   const colorScheme = useColorScheme();
@@ -25,6 +25,8 @@ export default function BudgetScreen() {
   const [newCategoryAmount, setNewCategoryAmount] = useState('');
   const [loading, setLoading] = useState(true);
   const [showAddCategory, setShowAddCategory] = useState(false);
+  const [accounts, setAccounts] = useState<BankAccount[]>([]);
+  const [showAccountPicker, setShowAccountPicker] = useState(false);
 
   const { t } = useLanguage();
   const income = profile?.monthly_income ?? 0;
@@ -41,6 +43,12 @@ export default function BudgetScreen() {
     setLoading(false);
   }, [user?.id]);
 
+  const loadAccounts = useCallback(async () => {
+    if (!user?.id) return;
+    const { data } = await (supabase as any).from('bank_accounts').select('*').eq('user_id', user.id).order('created_at', { ascending: true });
+    setAccounts((data ?? []) as BankAccount[]);
+  }, [user?.id]);
+
   const loadCategories = useCallback(async () => {
     if (!selectedBudgetId) { setCategories([]); return; }
     const { data } = await supabase.from('budget_categories').select('*')
@@ -48,8 +56,16 @@ export default function BudgetScreen() {
     setCategories(data ?? []);
   }, [selectedBudgetId]);
 
-  useFocusEffect(useCallback(() => { loadBudgets(); }, [loadBudgets]));
+  useFocusEffect(useCallback(() => { loadBudgets(); loadAccounts(); }, [loadBudgets, loadAccounts]));
   useEffect(() => { loadCategories(); }, [loadCategories]);
+
+  const linkBudgetToAccount = async (accountId: string | null) => {
+    if (!selectedBudgetId || !user?.id) return;
+    const { error } = await (supabase.from('budgets') as any)
+      .update({ bank_account_id: accountId }).eq('id', selectedBudgetId).eq('user_id', user.id);
+    if (error) Alert.alert(t('error'), error.message);
+    else { loadBudgets(); setShowAccountPicker(false); }
+  };
 
   const requestInsight = async () => {
     const cats = categories.map((c) => ({ name: c.name, planned: c.planned_amount, spent: c.spent_amount }));
@@ -144,7 +160,7 @@ export default function BudgetScreen() {
                     borderColor: sel ? colors.tint : colors.border,
                   }]}
                   onPress={() => setSelectedBudgetId(b.id)}>
-                  <Text style={[styles.budgetChipText, { color: sel ? '#fff' : colors.text }]}>
+                  <Text style={[styles.budgetChipText, { color: sel ? '#fff' : colors.text }]} numberOfLines={1} ellipsizeMode="tail">
                     {b.name}
                   </Text>
                 </Pressable>
@@ -157,21 +173,21 @@ export default function BudgetScreen() {
               {/* Summary ring card */}
               <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.summaryTop}>
-                  <View>
+                  <View style={styles.summaryLeft}>
                     <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>{t('budget_total')}</Text>
-                    <Text style={[styles.summaryTotal, { color: colors.text }]}>
+                    <Text style={[styles.summaryTotal, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
                       {currency} {Number(selectedBudget.total_amount).toLocaleString()}
                     </Text>
                   </View>
                   <View style={styles.summaryRight}>
                     <View style={styles.summaryStatItem}>
-                      <Text style={[styles.summaryStatVal, { color: colors.negative }]}>
+                      <Text style={[styles.summaryStatVal, { color: colors.negative }]} numberOfLines={1} ellipsizeMode="tail">
                         {currency} {totalSpent.toLocaleString()}
                       </Text>
                       <Text style={[styles.summaryStatLabel, { color: colors.textSecondary }]}>{t('budget_spent')}</Text>
                     </View>
                     <View style={styles.summaryStatItem}>
-                      <Text style={[styles.summaryStatVal, { color: colors.positive }]}>
+                      <Text style={[styles.summaryStatVal, { color: colors.positive }]} numberOfLines={1} ellipsizeMode="tail">
                         {currency} {remaining.toLocaleString()}
                       </Text>
                       <Text style={[styles.summaryStatLabel, { color: colors.textSecondary }]}>{t('budget_remaining')}</Text>
@@ -188,7 +204,49 @@ export default function BudgetScreen() {
                 <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>
                   {(spentPercent * 100).toFixed(0)}% of budget used
                 </Text>
+                <Pressable
+                  style={[styles.linkedAccountRow, { borderTopColor: colors.border }]}
+                  onPress={() => setShowAccountPicker(true)}>
+                  <Text style={[styles.linkedAccountLabel, { color: colors.textSecondary }]}>{t('budget_linked_account')}</Text>
+                  <Text style={[styles.linkedAccountValue, { color: colors.tint }]} numberOfLines={1} ellipsizeMode="tail">
+                    {selectedBudget.bank_account_id
+                      ? (accounts.find((a) => a.id === selectedBudget.bank_account_id)?.name ?? t('budget_no_account'))
+                      : t('budget_no_account')}
+                  </Text>
+                  <Text style={[styles.linkedAccountChevron, { color: colors.textSecondary }]}>›</Text>
+                </Pressable>
               </View>
+
+              {/* Account picker modal */}
+              <Modal visible={showAccountPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowAccountPicker(false)}>
+                <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
+                  <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
+                    <Text style={[styles.pickerTitle, { color: colors.text }]}>{t('budget_link_account')}</Text>
+                    <Pressable onPress={() => setShowAccountPicker(false)}>
+                      <Text style={[styles.pickerDone, { color: colors.tint }]}>{t('done')}</Text>
+                    </Pressable>
+                  </View>
+                  <Pressable
+                    style={[styles.pickerRow, { borderBottomColor: colors.border }, !selectedBudget?.bank_account_id && { backgroundColor: colors.tint + '12' }]}
+                    onPress={() => linkBudgetToAccount(null)}>
+                    <Text style={[styles.pickerRowText, { color: colors.text }]}>{t('budget_no_account')}</Text>
+                    {!selectedBudget?.bank_account_id && <Text style={[styles.pickerCheck, { color: colors.tint }]}>✓</Text>}
+                  </Pressable>
+                  {accounts.map((acc) => {
+                    const sel = selectedBudget?.bank_account_id === acc.id;
+                    return (
+                      <Pressable
+                        key={acc.id}
+                        style={[styles.pickerRow, { borderBottomColor: colors.border }, sel && { backgroundColor: colors.tint + '12' }]}
+                        onPress={() => linkBudgetToAccount(acc.id)}>
+                        <Text style={[styles.pickerRowText, { color: colors.text }]}>{acc.name}</Text>
+                        <Text style={[styles.pickerRowSub, { color: colors.textSecondary }]}>{acc.currency} {Number(acc.balance).toLocaleString()}</Text>
+                        {sel && <Text style={[styles.pickerCheck, { color: colors.tint }]}>✓</Text>}
+                      </Pressable>
+                    );
+                  })}
+                </SafeAreaView>
+              </Modal>
 
               {/* Categories */}
               <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -233,8 +291,12 @@ export default function BudgetScreen() {
                     return (
                       <View key={c.id} style={[styles.catRow, { borderBottomColor: colors.border }]}>
                         <View style={styles.catTop}>
-                          <Text style={[styles.catName, { color: colors.text }]}>{c.name}</Text>
-                          <Text style={[styles.catAmounts, { color: colors.textSecondary }]}>
+                          <View style={styles.catNameWrap}>
+                            <Text style={[styles.catName, { color: colors.text }]} numberOfLines={2} ellipsizeMode="tail">
+                              {c.name}
+                            </Text>
+                          </View>
+                          <Text style={[styles.catAmounts, { color: colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
                             <Text style={{ color: colors.text, fontWeight: '600' }}>
                               {currency} {Number(c.spent_amount).toLocaleString()}
                             </Text>
@@ -312,28 +374,54 @@ const styles = StyleSheet.create({
   emptySubtitle: { fontSize: 14, textAlign: 'center', lineHeight: 22 },
 
   budgetChipRow: { paddingHorizontal: 20, paddingBottom: 16, gap: 10 },
-  budgetChip: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 20, borderWidth: 1.5 },
+  budgetChip: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 20, borderWidth: 1.5, maxWidth: 220 },
   budgetChipText: { fontSize: 14, fontWeight: '600' },
 
   summaryCard: {
     marginHorizontal: 20, borderRadius: 20, borderWidth: 1, padding: 20, marginBottom: 16,
+    overflow: 'hidden',
   },
-  summaryTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 },
+  summaryTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16, gap: 12 },
+  summaryLeft: { flex: 1, minWidth: 0 },
   summaryLabel: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
-  summaryTotal: { fontSize: 26, fontWeight: '800' },
-  summaryRight: { flexDirection: 'row', gap: 20 },
-  summaryStatItem: { alignItems: 'flex-end' },
-  summaryStatVal: { fontSize: 16, fontWeight: '700' },
-  summaryStatLabel: { fontSize: 12, marginTop: 2 },
+  summaryTotal: { fontSize: 22, fontWeight: '800', maxWidth: '100%' },
+  summaryRight: { flexDirection: 'row', gap: 12, flexShrink: 1, minWidth: 0, justifyContent: 'flex-end' },
+  summaryStatItem: { alignItems: 'flex-end', minWidth: 0, maxWidth: '50%' },
+  summaryStatVal: { fontSize: 14, fontWeight: '700' },
+  summaryStatLabel: { fontSize: 11, marginTop: 2 },
 
   progressTrack: { height: 8, borderRadius: 4, overflow: 'hidden' },
   progressFill: { height: 8, borderRadius: 4 },
   progressLabel: { fontSize: 12, marginTop: 6, textAlign: 'right' },
 
-  section: { marginHorizontal: 20, borderRadius: 20, borderWidth: 1, padding: 20, marginBottom: 16 },
+  linkedAccountRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    marginTop: 16, paddingTop: 16, borderTopWidth: StyleSheet.hairlineWidth,
+    minWidth: 0,
+  },
+  linkedAccountLabel: { fontSize: 13, fontWeight: '600', flexShrink: 0 },
+  linkedAccountValue: { fontSize: 15, fontWeight: '700', flex: 1, textAlign: 'right', marginHorizontal: 8, minWidth: 0 },
+  linkedAccountChevron: { fontSize: 20, fontWeight: '300', flexShrink: 0 },
+
+  pickerContainer: { flex: 1 },
+  pickerHeader: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1,
+  },
+  pickerTitle: { fontSize: 18, fontWeight: '700' },
+  pickerDone: { fontSize: 16, fontWeight: '600' },
+  pickerRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  pickerRowText: { fontSize: 16, fontWeight: '600', flex: 1 },
+  pickerRowSub: { fontSize: 13, marginLeft: 8 },
+  pickerCheck: { fontSize: 18, fontWeight: '700' },
+
+  section: { marginHorizontal: 20, borderRadius: 20, borderWidth: 1, padding: 20, marginBottom: 16, overflow: 'hidden' },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  sectionTitle: { fontSize: 17, fontWeight: '700' },
-  sectionAction: { fontSize: 15, fontWeight: '600' },
+  sectionTitle: { fontSize: 17, fontWeight: '700', flex: 1, minWidth: 0 },
+  sectionAction: { fontSize: 15, fontWeight: '600', flexShrink: 0 },
 
   addCatForm: { gap: 10 },
   input: {
@@ -345,10 +433,11 @@ const styles = StyleSheet.create({
 
   emptyCats: { fontSize: 14, textAlign: 'center', paddingVertical: 16 },
 
-  catRow: { paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth },
-  catTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  catName: { fontSize: 15, fontWeight: '600', flex: 1 },
-  catAmounts: { fontSize: 13 },
+  catRow: { paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, minWidth: 0 },
+  catTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, minWidth: 0 },
+  catNameWrap: { flex: 1, minWidth: 0 },
+  catName: { fontSize: 15, fontWeight: '600' },
+  catAmounts: { fontSize: 12, flexShrink: 0, maxWidth: '48%' },
   catPct: { fontSize: 11, marginTop: 4, textAlign: 'right' },
 
   insightSummary: { fontSize: 14, lineHeight: 22, marginBottom: 12 },

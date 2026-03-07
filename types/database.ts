@@ -47,6 +47,7 @@ export interface Database {
           total_amount: number;
           start_date: string;
           end_date: string | null;
+          bank_account_id: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -58,6 +59,7 @@ export interface Database {
           total_amount: number;
           start_date: string;
           end_date?: string | null;
+          bank_account_id?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -189,6 +191,33 @@ export interface Database {
         };
         Update: Partial<Database['public']['Tables']['dashboard_widgets']['Insert']>;
       };
+      account_transactions: {
+        Row: {
+          id: string;
+          user_id: string;
+          bank_account_id: string;
+          type: 'deposit' | 'withdrawal' | 'transfer';
+          amount: number;
+          reference: string | null;
+          note: string | null;
+          transaction_date: string;
+          transfer_to_account_id: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          bank_account_id: string;
+          type: 'deposit' | 'withdrawal' | 'transfer';
+          amount: number;
+          reference?: string | null;
+          note?: string | null;
+          transaction_date?: string;
+          transfer_to_account_id?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['account_transactions']['Insert']>;
+      };
     };
     Views: Record<string, never>;
     Functions: Record<string, never>;
@@ -204,3 +233,4 @@ export type BankAccount = Database['public']['Tables']['bank_accounts']['Row'];
 export type ChatSession = Database['public']['Tables']['chat_sessions']['Row'];
 export type ChatMessage = Database['public']['Tables']['chat_messages']['Row'];
 export type DashboardWidget = Database['public']['Tables']['dashboard_widgets']['Row'];
+export type AccountTransaction = Database['public']['Tables']['account_transactions']['Row'];

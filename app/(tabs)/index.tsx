@@ -81,13 +81,13 @@ export default function HomeScreen() {
       {/* ── Hero balance card ── */}
       <View style={[styles.heroCard, { backgroundColor: colors.hero }]}>
         <Text style={[styles.heroLabel, { color: colors.heroText, opacity: 0.75 }]}>{t('home_total_balance')}</Text>
-        <Text style={[styles.heroAmount, { color: colors.heroText }]}>
+        <Text style={[styles.heroAmount, { color: colors.heroText }]} numberOfLines={1} ellipsizeMode="tail">
           {currency} {totalBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         </Text>
         <View style={styles.heroStats}>
           <View style={styles.heroStat}>
             <Text style={[styles.heroStatLabel, { color: colors.heroText, opacity: 0.7 }]}>{t('home_monthly_income')}</Text>
-            <Text style={[styles.heroStatValue, { color: colors.heroText }]}>
+            <Text style={[styles.heroStatValue, { color: colors.heroText }]} numberOfLines={1} ellipsizeMode="tail">
               {currency} {Number(monthlyIncome).toLocaleString()}
             </Text>
           </View>
@@ -186,13 +186,14 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     padding: 24,
     marginBottom: 28,
+    overflow: 'hidden',
   },
   heroLabel: { fontSize: 13, fontWeight: '600', letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 6 },
-  heroAmount: { fontSize: 38, fontWeight: '800', letterSpacing: -1, marginBottom: 20 },
-  heroStats: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
-  heroStat: { flex: 1 },
+  heroAmount: { fontSize: 32, fontWeight: '800', letterSpacing: -1, marginBottom: 20 },
+  heroStats: { flexDirection: 'row', alignItems: 'center', marginBottom: 20, minWidth: 0 },
+  heroStat: { flex: 1, minWidth: 0 },
   heroStatLabel: { fontSize: 12, fontWeight: '500', marginBottom: 4 },
-  heroStatValue: { fontSize: 16, fontWeight: '700' },
+  heroStatValue: { fontSize: 14, fontWeight: '700' },
   heroStatDivider: { width: 1, height: 36, marginHorizontal: 16 },
   heroManageBtn: { borderRadius: 12, paddingVertical: 10, paddingHorizontal: 16, alignSelf: 'flex-start' },
   heroManageText: { fontSize: 14, fontWeight: '600' },
