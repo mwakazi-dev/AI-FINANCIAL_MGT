@@ -15,12 +15,13 @@ import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/lib/supabase';
 import { sendChatMessage } from '@/lib/ai';
 import { parseAddWidgetIntent, createWidget, getWidgetTitle } from '@/lib/dashboard';
+import { buildFinancialContext, handleLocalQuery } from '@/lib/userContext';
 import type { ChatMessage as ChatMessageType, ChatSession } from '@/types/database';
 
 const SUGGESTIONS = [
-  'Help me with my budget',
+  "What's my balance?",
+  'Show my spending',
   'Give me investment advice',
-  'Show my spending by category',
   'Add income vs expenses widget',
 ];
 
@@ -143,7 +144,21 @@ export default function ChatScreen() {
           ? `I've added "${title}" to your dashboard. Check your Home screen to see it.`
           : `I couldn't add the widget (you may already have it). Check your Home screen.`;
       } else {
-        reply = await sendChatMessage(history);
+        // Try to answer locally from real data first
+        let localAnswer: string | null = null;
+        let systemPrompt: string | undefined;
+
+        if (canPersist && user?.id) {
+          try {
+            const ctx = await buildFinancialContext(user.id);
+            systemPrompt = ctx.systemPrompt;
+            localAnswer = handleLocalQuery(text, ctx.data);
+          } catch {
+            // Context build failed — still send to AI without context
+          }
+        }
+
+        reply = localAnswer ?? (await sendChatMessage(history, systemPrompt));
       }
       const assistantMsg: ChatMessageType = {
         id: '',

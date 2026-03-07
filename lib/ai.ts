@@ -18,12 +18,19 @@ export type InvestmentAdvice = {
   disclaimer: string;
 };
 
-async function chatCompletion(messages: { role: 'user' | 'assistant'; content: string }[]) {
+async function chatCompletion(
+  messages: { role: 'user' | 'assistant'; content: string }[],
+  systemPrompt?: string
+) {
+  const systemMessages: { role: 'system'; content: string }[] = systemPrompt
+    ? [{ role: 'system', content: systemPrompt }]
+    : [];
+
   if (AI_BACKEND_URL) {
     const res = await fetch(`${AI_BACKEND_URL}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages }),
+      body: JSON.stringify({ messages, systemPrompt }),
     });
     if (!res.ok) throw new Error('AI request failed');
     const data = await res.json();
@@ -41,7 +48,10 @@ async function chatCompletion(messages: { role: 'user' | 'assistant'; content: s
       },
       body: JSON.stringify({
         model: 'gpt-4o-mini',
-        messages: [...messages.map((m) => ({ role: m.role, content: m.content }))],
+        messages: [
+          ...systemMessages,
+          ...messages.map((m) => ({ role: m.role, content: m.content })),
+        ],
         max_tokens: 1024,
       }),
     });
@@ -52,7 +62,6 @@ async function chatCompletion(messages: { role: 'user' | 'assistant'; content: s
     const data = await res.json();
     return data.choices?.[0]?.message?.content ?? '';
   } catch {
-    // Network or API error – fall back to simple, local answer.
     return getFallbackResponse(messages[messages.length - 1]?.content ?? '');
   }
 }
@@ -138,8 +147,8 @@ Respond in JSON only, no markdown:
 }
 
 export async function sendChatMessage(
-  messages: { role: 'user' | 'assistant'; content: string }[]
+  messages: { role: 'user' | 'assistant'; content: string }[],
+  systemPrompt?: string
 ): Promise<string> {
-  // Any errors are already converted to a fallback in chatCompletion.
-  return chatCompletion(messages);
+  return chatCompletion(messages, systemPrompt);
 }
