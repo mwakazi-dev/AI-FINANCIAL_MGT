@@ -12,6 +12,9 @@ export interface Database {
           monthly_income: number | null;
           currency: string;
           risk_tolerance: 'conservative' | 'moderate' | 'aggressive' | null;
+          subscription_tier: 'free' | 'premium';
+          subscription_expires_at: string | null;
+          last_invest_advice_at: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -23,6 +26,9 @@ export interface Database {
           monthly_income?: number | null;
           currency?: string;
           risk_tolerance?: 'conservative' | 'moderate' | 'aggressive' | null;
+          subscription_tier?: 'free' | 'premium';
+          subscription_expires_at?: string | null;
+          last_invest_advice_at?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -34,6 +40,9 @@ export interface Database {
           monthly_income?: number | null;
           currency?: string;
           risk_tolerance?: 'conservative' | 'moderate' | 'aggressive' | null;
+          subscription_tier?: 'free' | 'premium';
+          subscription_expires_at?: string | null;
+          last_invest_advice_at?: string | null;
           created_at?: string;
           updated_at?: string;
         };

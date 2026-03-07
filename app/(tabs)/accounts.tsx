@@ -19,6 +19,8 @@ import {
   deleteAccountTransaction,
   type TransactionType,
 } from '@/lib/accountTransactions';
+import { checkAccountLimit, checkTransactionLimit } from '@/lib/subscription';
+import UpgradeModal from '@/components/UpgradeModal';
 
 const ACCOUNT_TYPES: { value: BankAccount['account_type']; label: string; emoji: string }[] = [
   { value: 'checking',   label: 'Checking',   emoji: '💳' },
@@ -64,6 +66,7 @@ export default function AccountsScreen() {
   const [txDate, setTxDate] = useState(new Date().toISOString().slice(0, 10));
   const [txToAccountId, setTxToAccountId] = useState<string | null>(null);
   const [savingTx, setSavingTx] = useState(false);
+  const [showUpgrade, setShowUpgrade] = useState(false);
 
   const loadAccounts = useCallback(async (): Promise<BankAccount[]> => {
     if (!user?.id) { setAccounts([]); setLoading(false); return []; }
@@ -114,7 +117,13 @@ export default function AccountsScreen() {
     loadAccounts();
   };
 
-  const openAdd = () => {
+  const openAdd = async () => {
+    if (!user?.id) return;
+    const limit = await checkAccountLimit(user.id);
+    if (!limit.allowed) {
+      setShowUpgrade(true);
+      return;
+    }
     setEditingId(null); setName(''); setAccountType('checking');
     setBalance(''); setCurrency(profile?.currency ?? 'USD'); setShowForm(true);
   };
@@ -142,6 +151,12 @@ export default function AccountsScreen() {
       if (error) Alert.alert(t('error'), error.message);
       else { closeForm(); loadAccounts(); }
     } else {
+      const limit = await checkAccountLimit(user.id);
+      if (!limit.allowed) {
+        setSaving(false);
+        setShowUpgrade(true);
+        return;
+      }
       const { error } = await (supabase.from('bank_accounts') as any)
         .insert({ user_id: user.id, name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD' });
       if (error) Alert.alert(t('error'), error.message);
@@ -164,6 +179,11 @@ export default function AccountsScreen() {
 
   const saveTransaction = async () => {
     if (!selectedAccount || !user?.id) return;
+    const txLimit = await checkTransactionLimit(user.id);
+    if (!txLimit.allowed) {
+      setShowUpgrade(true);
+      return;
+    }
     const amount = parseFloat(txAmount);
     if (isNaN(amount) || amount <= 0) {
       Alert.alert(t('error'), 'Enter a valid amount');
@@ -494,6 +514,7 @@ export default function AccountsScreen() {
           )}
         </SafeAreaView>
       </Modal>
+      <UpgradeModal visible={showUpgrade} onClose={() => setShowUpgrade(false)} />
     </View>
   );
 }

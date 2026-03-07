@@ -17,6 +17,8 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 import { sendChatMessage } from '@/lib/ai';
 import { parseAddWidgetIntent, createWidget, getWidgetTitle } from '@/lib/dashboard';
+import { checkAiMessageLimit, checkWidgetLimit } from '@/lib/subscription';
+import UpgradeModal from '@/components/UpgradeModal';
 import { buildFinancialContext, handleLocalQuery } from '@/lib/userContext';
 import {
   isBudgetCreationIntent, generateBudgetPlan,
@@ -94,6 +96,7 @@ export default function ChatScreen() {
   const [pendingBudget, setPendingBudget] = useState<PendingBudget | null>(null);
   const [savingBudget, setSavingBudget] = useState(false);
   const [budgetSaved, setBudgetSaved] = useState(false);
+  const [showUpgrade, setShowUpgrade] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
 
   const loadSessions = useCallback(async () => {
@@ -148,6 +151,21 @@ export default function ChatScreen() {
     if (!sessionId && !canPersist) { sessionId = 'local'; setCurrentSessionId('local'); }
     if (!sessionId) return;
 
+    const widgetIntent = canPersist && user?.id ? parseAddWidgetIntent(text) : null;
+    if (widgetIntent && user?.id) {
+      const wLimit = await checkWidgetLimit(user.id);
+      if (!wLimit.allowed) {
+        setShowUpgrade(true);
+        return;
+      }
+    } else if (canPersist && user?.id) {
+      const aiLimit = await checkAiMessageLimit(user.id);
+      if (!aiLimit.allowed) {
+        setShowUpgrade(true);
+        return;
+      }
+    }
+
     setInput(''); setPendingBudget(null); setBudgetSaved(false);
     const userMsg: ChatMessageType = {
       id: '', session_id: sessionId, role: 'user',
@@ -163,7 +181,6 @@ export default function ChatScreen() {
 
     try {
       let reply: string;
-      const widgetIntent = canPersist && user?.id ? parseAddWidgetIntent(text) : null;
 
       if (widgetIntent && canPersist) {
         const created = await createWidget(user!.id, widgetIntent.kind, widgetIntent.config);
@@ -445,6 +462,7 @@ export default function ChatScreen() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+      <UpgradeModal visible={showUpgrade} onClose={() => setShowUpgrade(false)} />
     </SafeAreaView>
   );
 }

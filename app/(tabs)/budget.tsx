@@ -10,6 +10,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 import { getBudgetInsights, type BudgetInsight } from '@/lib/ai';
+import { checkBudgetLimit } from '@/lib/subscription';
+import UpgradeModal from '@/components/UpgradeModal';
 import type { Budget as BudgetType, BudgetCategory, BankAccount } from '@/types/database';
 
 export default function BudgetScreen() {
@@ -27,6 +29,7 @@ export default function BudgetScreen() {
   const [showAddCategory, setShowAddCategory] = useState(false);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [showAccountPicker, setShowAccountPicker] = useState(false);
+  const [showUpgrade, setShowUpgrade] = useState(false);
 
   const { t } = useLanguage();
   const income = profile?.monthly_income ?? 0;
@@ -98,6 +101,11 @@ export default function BudgetScreen() {
 
   const createBudget = async () => {
     if (!user?.id) return;
+    const limit = await checkBudgetLimit(user.id);
+    if (!limit.allowed) {
+      setShowUpgrade(true);
+      return;
+    }
     const start = new Date();
     const end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
     const { error } = await (supabase.from('budgets') as any).insert({
@@ -124,6 +132,7 @@ export default function BudgetScreen() {
   );
 
   return (
+    <>
     <ScrollView style={[styles.scroll, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 
@@ -349,6 +358,8 @@ export default function BudgetScreen() {
         </>
       )}
     </ScrollView>
+    <UpgradeModal visible={showUpgrade} onClose={() => setShowUpgrade(false)} />
+    </>
   );
 }
 

@@ -8,6 +8,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 import { getInvestmentAdvice, type InvestmentAdvice } from '@/lib/ai';
+import { checkInvestAdviceLimit, recordInvestAdviceUsage } from '@/lib/subscription';
+import UpgradeModal from '@/components/UpgradeModal';
 import StockTicker from '@/components/StockTicker';
 
 type RiskKey = 'conservative' | 'moderate' | 'aggressive';
@@ -33,13 +35,21 @@ export default function InvestScreen() {
   const [loading, setLoading] = useState(false);
   const [goal, setGoal] = useState('');
   const [updatingRisk, setUpdatingRisk] = useState(false);
+  const [showUpgrade, setShowUpgrade] = useState(false);
 
   const risk = (profile?.risk_tolerance as RiskKey) ?? 'moderate';
 
   const fetchAdvice = async () => {
+    if (!user?.id) return;
+    const limit = await checkInvestAdviceLimit(user.id);
+    if (!limit.allowed) {
+      setShowUpgrade(true);
+      return;
+    }
     setLoading(true);
     try {
       setAdvice(await getInvestmentAdvice(risk, goal.trim() || undefined));
+      await recordInvestAdviceUsage(user.id);
     } catch {
       Alert.alert('Error', 'Could not load advice. Check your API key.');
     } finally { setLoading(false); }
@@ -58,6 +68,7 @@ export default function InvestScreen() {
   const riskColor = RISK_COLORS[risk];
 
   return (
+    <>
     <ScrollView style={[styles.scroll, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 
@@ -164,6 +175,8 @@ export default function InvestScreen() {
         </View>
       )}
     </ScrollView>
+    <UpgradeModal visible={showUpgrade} onClose={() => setShowUpgrade(false)} />
+    </>
   );
 }
 
