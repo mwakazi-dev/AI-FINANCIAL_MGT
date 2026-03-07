@@ -146,30 +146,64 @@ Rules:
 }
 
 /**
- * Tries to answer common financial queries locally using real data.
- * Returns a string answer if handled, or null to fall through to AI.
+ * Tries to answer very short, direct data-lookup queries locally.
+ * Returns a string answer if handled, or null to let OpenAI respond.
+ *
+ * Rules:
+ * - Only fires for short messages (≤ 60 chars) that are clearly a direct lookup.
+ * - Any planning, advice, comparison, or multi-sentence question always goes to AI.
  */
 export function handleLocalQuery(query: string, data: FinancialData): string | null {
   const q = query.toLowerCase().trim();
   const { accounts, budgets, transactions, profile, totalBalance, currency } = data;
 
-  // Balance / account questions
-  if (
-    (q.includes('balance') || q.includes('how much') || q.includes('money')) &&
-    !q.includes('budget')
-  ) {
+  // Never intercept long / complex / conversational messages — let AI handle them
+  if (q.length > 60 || q.split(' ').length > 10) return null;
+
+  // Words that indicate advice, planning or analysis — always defer to AI
+  const aiKeywords = [
+    'plan', 'help', 'advice', 'suggest', 'recommend', 'should i', 'can i',
+    'afford', 'save', 'saving', 'invest', 'move', 'moving', 'cost', 'pay',
+    'reduce', 'cut', 'increase', 'improve', 'why', 'how can', 'what if',
+    'tip', 'idea', 'strategy', 'goal',
+  ];
+  if (aiKeywords.some((kw) => q.includes(kw))) return null;
+
+  // --- Direct data lookups only below this line ---
+
+  // Balance
+  const isBalanceQuery =
+    /^(what'?s?|show|tell me|check|get)?\s*(my\s*)?(total\s*)?(balance|balances)\??$/.test(q) ||
+    q === "what's my balance" ||
+    q === 'what is my balance' ||
+    q === 'my balance';
+  if (isBalanceQuery) {
     if (accounts.length === 0) {
-      return `You haven't added any bank accounts yet. Go to the **Accounts** tab to add them and I'll be able to show your balance here.`;
+      return `You haven't added any bank accounts yet. Go to the **Accounts** tab to add them.`;
     }
     const lines = accounts.map(
-      (a) =>
-        `• ${a.name} (${a.account_type ?? 'account'}): ${a.currency ?? currency} ${Number(a.balance).toLocaleString()}`
+      (a) => `• ${a.name} (${a.account_type ?? 'account'}): ${a.currency ?? currency} ${Number(a.balance).toLocaleString()}`
     );
     return `Your current balances:\n\n${lines.join('\n')}\n\n**Total: ${currency} ${totalBalance.toLocaleString()}**`;
   }
 
-  // Account list
-  if (q.includes('account') && (q.includes('list') || q.includes('show') || q.includes('my'))) {
+  // Income / salary — only direct short query
+  const isIncomeQuery =
+    /^(what'?s?|show|tell me)?\s*(my\s*)?(monthly\s*)?(income|salary|earnings?)\??$/.test(q) ||
+    q === 'do you know my income' ||
+    q === 'what is my income';
+  if (isIncomeQuery) {
+    const income = Number(profile?.monthly_income ?? 0);
+    if (income === 0) {
+      return `Your monthly income isn't set yet. Go to **Settings** (top right on Home) to set it.`;
+    }
+    return `Your monthly income is **${currency} ${income.toLocaleString()}**.`;
+  }
+
+  // Account list — only direct short query
+  const isAccountsQuery =
+    /^(show|list|what are)?\s*(my\s*)?(bank\s*)?accounts?\??$/.test(q);
+  if (isAccountsQuery) {
     if (accounts.length === 0) {
       return `No accounts added yet. Tap the **Accounts** tab to add your bank accounts.`;
     }
@@ -179,8 +213,10 @@ export function handleLocalQuery(query: string, data: FinancialData): string | n
     return `You have ${accounts.length} account${accounts.length > 1 ? 's' : ''}:\n\n${lines.join('\n')}`;
   }
 
-  // Spending / budget summary
-  if (q.includes('spending') || q.includes('spent') || q.includes('budget')) {
+  // Budget / spending summary — only direct short query
+  const isBudgetQuery =
+    /^(show|what'?s?|tell me)?\s*(my\s*)?(budget|spending|expenses?)\s*(summary)?\??$/.test(q);
+  if (isBudgetQuery) {
     if (budgets.length === 0) {
       return `You haven't set up a budget yet. Go to the **Budget** tab to create one.`;
     }
@@ -197,22 +233,15 @@ export function handleLocalQuery(query: string, data: FinancialData): string | n
           `• ${c.name}: ${currency} ${Number(c.spent_amount).toLocaleString()} / ${Number(c.planned_amount).toLocaleString()}`
       )
       .join('\n');
-    return `**${b.name}** (${b.period})\nTotal budget: ${currency} ${Number(b.total_amount).toLocaleString()}\nSpent: ${currency} ${totalSpent.toLocaleString()}\nRemaining: ${currency} ${remaining.toLocaleString()}\n\n${lines}`;
+    return `**${b.name}** (${b.period})\nTotal: ${currency} ${Number(b.total_amount).toLocaleString()} | Spent: ${currency} ${totalSpent.toLocaleString()} | Remaining: ${currency} ${remaining.toLocaleString()}\n\n${lines}`;
   }
 
-  // Income
-  if (q.includes('income') || q.includes('earn') || q.includes('salary')) {
-    const income = Number(profile?.monthly_income ?? 0);
-    if (income === 0) {
-      return `Your monthly income isn't set yet. Go to **Settings** (top right on Home) to update your profile.`;
-    }
-    return `Your monthly income is **${currency} ${income.toLocaleString()}**.`;
-  }
-
-  // Recent transactions
-  if (q.includes('transaction') || q.includes('recent') || q.includes('history')) {
+  // Recent transactions — only direct short query
+  const isTxQuery =
+    /^(show|list|what are)?\s*(my\s*)?(recent\s*)?(transactions?|history)\??$/.test(q);
+  if (isTxQuery) {
     if (transactions.length === 0) {
-      return `No transactions recorded yet. They'll appear here once you have activity.`;
+      return `No transactions recorded yet.`;
     }
     const lines = transactions
       .slice(0, 5)
@@ -224,5 +253,5 @@ export function handleLocalQuery(query: string, data: FinancialData): string | n
     return `Your recent transactions:\n\n${lines}`;
   }
 
-  return null; // not handled locally — let AI respond
+  return null; // fall through to OpenAI
 }
