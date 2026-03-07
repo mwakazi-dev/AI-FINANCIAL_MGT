@@ -1,0 +1,206 @@
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+export interface Database {
+  public: {
+    Tables: {
+      profiles: {
+        Row: {
+          id: string;
+          email: string | null;
+          full_name: string | null;
+          avatar_url: string | null;
+          monthly_income: number | null;
+          currency: string;
+          risk_tolerance: 'conservative' | 'moderate' | 'aggressive' | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id: string;
+          email?: string | null;
+          full_name?: string | null;
+          avatar_url?: string | null;
+          monthly_income?: number | null;
+          currency?: string;
+          risk_tolerance?: 'conservative' | 'moderate' | 'aggressive' | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          email?: string | null;
+          full_name?: string | null;
+          avatar_url?: string | null;
+          monthly_income?: number | null;
+          currency?: string;
+          risk_tolerance?: 'conservative' | 'moderate' | 'aggressive' | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+      };
+      budgets: {
+        Row: {
+          id: string;
+          user_id: string;
+          name: string;
+          period: 'monthly' | 'weekly';
+          total_amount: number;
+          start_date: string;
+          end_date: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          name: string;
+          period: 'monthly' | 'weekly';
+          total_amount: number;
+          start_date: string;
+          end_date?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['budgets']['Insert']>;
+      };
+      budget_categories: {
+        Row: {
+          id: string;
+          budget_id: string;
+          name: string;
+          planned_amount: number;
+          spent_amount: number;
+          icon: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          budget_id: string;
+          name: string;
+          planned_amount: number;
+          spent_amount?: number;
+          icon?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['budget_categories']['Insert']>;
+      };
+      transactions: {
+        Row: {
+          id: string;
+          user_id: string;
+          amount: number;
+          category_id: string | null;
+          note: string | null;
+          date: string;
+          type: 'income' | 'expense';
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          amount: number;
+          category_id?: string | null;
+          note?: string | null;
+          date: string;
+          type: 'income' | 'expense';
+          created_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['transactions']['Insert']>;
+      };
+      bank_accounts: {
+        Row: {
+          id: string;
+          user_id: string;
+          name: string;
+          account_type: 'checking' | 'savings' | 'credit' | 'investment' | 'other' | null;
+          balance: number;
+          currency: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          name: string;
+          account_type?: 'checking' | 'savings' | 'credit' | 'investment' | 'other' | null;
+          balance?: number;
+          currency?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['bank_accounts']['Insert']>;
+      };
+      chat_sessions: {
+        Row: {
+          id: string;
+          user_id: string;
+          title: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          title?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['chat_sessions']['Insert']>;
+      };
+      chat_messages: {
+        Row: {
+          id: string;
+          session_id: string;
+          role: 'user' | 'assistant';
+          content: string;
+          metadata: Json | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          session_id: string;
+          role: 'user' | 'assistant';
+          content: string;
+          metadata?: Json | null;
+          created_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['chat_messages']['Insert']>;
+      };
+      dashboard_widgets: {
+        Row: {
+          id: string;
+          user_id: string;
+          kind: string;
+          config: Json;
+          order_index: number;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          kind: string;
+          config: Json;
+          order_index?: number;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['dashboard_widgets']['Insert']>;
+      };
+    };
+    Views: Record<string, never>;
+    Functions: Record<string, never>;
+    Enums: Record<string, never>;
+  };
+}
+
+export type Profile = Database['public']['Tables']['profiles']['Row'];
+export type Budget = Database['public']['Tables']['budgets']['Row'];
+export type BudgetCategory = Database['public']['Tables']['budget_categories']['Row'];
+export type Transaction = Database['public']['Tables']['transactions']['Row'];
+export type BankAccount = Database['public']['Tables']['bank_accounts']['Row'];
+export type ChatSession = Database['public']['Tables']['chat_sessions']['Row'];
+export type ChatMessage = Database['public']['Tables']['chat_messages']['Row'];
+export type DashboardWidget = Database['public']['Tables']['dashboard_widgets']['Row'];
