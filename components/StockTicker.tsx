@@ -24,8 +24,11 @@ import {
   fetchStockQuotes,
   formatPrice,
   formatChange,
+  FALLBACK_QUOTES,
   type StockQuote,
 } from '@/lib/stocks';
+
+const FINNHUB_KEY = process.env.EXPO_PUBLIC_FINNHUB_API_KEY ?? '';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 // Width of each ticker chip — used to calculate total scroll distance
@@ -47,11 +50,15 @@ export default function StockTicker({ compact = false }: Props) {
   const [quotes, setQuotes] = useState<StockQuote[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [isLive, setIsLive] = useState(false);
   const translateX = useRef(new Animated.Value(0)).current;
   const animRef = useRef<Animated.CompositeAnimation | null>(null);
 
   const load = async () => {
     const data = await fetchStockQuotes();
+    // Detect if we got live data (first symbol price differs from fallback)
+    const live = data.length > 0 && data[0].price !== FALLBACK_QUOTES[0]?.price;
+    setIsLive(live);
     setQuotes(data);
     setLoading(false);
     setLastUpdated(new Date());
@@ -108,8 +115,12 @@ export default function StockTicker({ compact = false }: Props) {
         <View style={styles.header}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>📈 Live Markets</Text>
           <View style={styles.headerRight}>
-            <View style={[styles.liveDot, { backgroundColor: colors.positive }]} />
-            <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>LIVE</Text>
+            <View style={[styles.liveDot, {
+              backgroundColor: isLive ? colors.positive : colors.warning,
+            }]} />
+            <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
+              {isLive ? 'LIVE' : FINNHUB_KEY ? 'LOADING' : 'ADD KEY'}
+            </Text>
             <Pressable onPress={load} style={styles.refreshBtn}>
               <Text style={[styles.refreshText, { color: colors.tint }]}>↻ Refresh</Text>
             </Pressable>
