@@ -14,6 +14,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/lib/supabase';
 import { getInvestmentAdvice, type InvestmentAdvice } from '@/lib/ai';
 import type { Profile } from '@/types/database';
+import StockTicker from '@/components/StockTicker';
 
 type RiskKey = 'conservative' | 'moderate' | 'aggressive';
 
@@ -70,6 +71,9 @@ export default function InvestScreen() {
       style={[styles.scroll, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}>
+
+      <StockTicker />
+
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <Text style={[styles.cardTitle, { color: colors.text }]}>Risk tolerance</Text>
         <Text style={[styles.hint, { color: colors.textSecondary }]}>

@@ -11,6 +11,7 @@ import { supabase } from '@/lib/supabase';
 import type { DashboardWidget } from '@/types/database';
 import type { BankAccount } from '@/types/database';
 import { DashboardWidgetRenderer } from '@/components/widgets';
+import StockTicker from '@/components/StockTicker';
 
 export default function HomeScreen() {
   const colorScheme = useColorScheme();
@@ -108,6 +109,12 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
+      {/* Compact market ticker strip */}
+      <View style={[styles.tickerCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <Text style={[styles.tickerLabel, { color: colors.textSecondary }]}>📈 Markets</Text>
+        <StockTicker compact />
+      </View>
+
       <View style={styles.dashboardSection}>
         <Text style={[styles.cardTitle, { color: colors.text }]}>Your dashboard</Text>
         {widgets.length === 0 ? (
@@ -177,5 +184,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 20,
     marginTop: 8,
+  },
+  tickerCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingTop: 12,
+    paddingBottom: 8,
+    marginBottom: 16,
+    overflow: 'hidden',
+  },
+  tickerLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    paddingHorizontal: 16,
+    marginBottom: 6,
+    textTransform: 'uppercase',
   },
 });
