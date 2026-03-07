@@ -15,8 +15,11 @@ export const FREE_LIMITS = {
 
 export type SubscriptionTier = 'free' | 'premium';
 
+export type SubscriptionInterval = 'monthly' | 'annually' | null;
+
 export interface SubscriptionStatus {
   tier: SubscriptionTier;
+  interval: SubscriptionInterval;
   expiresAt: string | null;
 }
 
@@ -31,15 +34,23 @@ export interface LimitCheck {
 export async function getSubscriptionStatus(userId: string): Promise<SubscriptionStatus> {
   const { data } = await supabase
     .from('profiles')
-    .select('subscription_tier, subscription_expires_at')
+    .select('subscription_tier, subscription_expires_at, subscription_interval')
     .eq('id', userId)
     .single();
-  const row = data as { subscription_tier: string; subscription_expires_at: string | null } | null;
+  const row = data as {
+    subscription_tier: string;
+    subscription_expires_at: string | null;
+    subscription_interval: string | null;
+  } | null;
   const tier = row?.subscription_tier === 'premium' ? 'premium' : 'free';
   const expiresAt = row?.subscription_expires_at ?? null;
   const isExpired = expiresAt && new Date(expiresAt) < new Date();
+  const rawInterval = row?.subscription_interval;
+  const interval: SubscriptionInterval =
+    rawInterval === 'monthly' ? 'monthly' : rawInterval === 'annually' ? 'annually' : null;
   return {
     tier: tier === 'premium' && !isExpired ? 'premium' : 'free',
+    interval: tier === 'premium' && !isExpired ? interval : null,
     expiresAt: isExpired ? null : expiresAt,
   };
 }

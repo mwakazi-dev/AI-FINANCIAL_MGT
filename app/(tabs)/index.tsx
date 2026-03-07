@@ -27,7 +27,7 @@ export default function HomeScreen() {
   ];
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
-  const { isPremium } = useSubscription();
+  const { isPremium, interval } = useSubscription();
 
   const loadWidgets = useCallback(async () => {
     if (!user?.id) return;
@@ -73,7 +73,9 @@ export default function HomeScreen() {
             <Text style={[styles.name, { color: colors.text }]}>{displayName} 👋</Text>
             <View style={[styles.planBadge, { backgroundColor: isPremium ? (colors.tint ?? '#0D9488') : colors.border }]}>
               <Text style={[styles.planBadgeText, { color: isPremium ? '#fff' : colors.textSecondary }]}>
-                {isPremium ? t('plan_premium') : t('plan_free')}
+                {isPremium
+                  ? interval === 'annually' ? 'Premium Yearly' : 'Premium Monthly'
+                  : t('plan_free')}
               </Text>
             </View>
           </View>

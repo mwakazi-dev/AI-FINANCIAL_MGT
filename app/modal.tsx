@@ -48,7 +48,10 @@ export default function ModalScreen() {
   const [currencyPickerVisible, setCurrencyPickerVisible] = useState(false);
   const [langPickerVisible, setLangPickerVisible] = useState(false);
   const [search, setSearch] = useState('');
-  const { isPremium } = useSubscription();
+  const { isPremium, interval } = useSubscription();
+  const planLabel = isPremium
+    ? interval === 'annually' ? 'Premium Yearly' : 'Premium Monthly'
+    : t('plan_free');
   const [showUpgrade, setShowUpgrade] = useState(false);
 
   const selectedCurrency = CURRENCIES.find((c) => c.code === currency);
@@ -108,13 +111,13 @@ export default function ModalScreen() {
               <View>
                 <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('subscription_plan')}</Text>
                 <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>
-                  {isPremium ? t('plan_premium') : t('plan_free')} — {isPremium ? 'Unlimited' : t('limit_reached_desc')}
+                  {planLabel} — {isPremium ? 'Unlimited' : t('limit_reached_desc')}
                 </Text>
               </View>
             </View>
             <View style={styles.settingsChevronRow}>
               <Text style={[styles.settingsCurrencyCode, { color: isPremium ? colors.tint : colors.textSecondary }]}>
-                {isPremium ? t('plan_premium') : t('premium_cta')}
+                {isPremium ? planLabel : t('premium_cta')}
               </Text>
               {!isPremium && <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>}
             </View>

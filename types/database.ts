@@ -17,6 +17,7 @@ export interface Database {
           last_invest_advice_at: string | null;
           stripe_customer_id: string | null;
           paystack_subscription_code: string | null;
+          subscription_interval: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -33,6 +34,7 @@ export interface Database {
           last_invest_advice_at?: string | null;
           stripe_customer_id?: string | null;
           paystack_subscription_code?: string | null;
+          subscription_interval?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -49,6 +51,7 @@ export interface Database {
           last_invest_advice_at?: string | null;
           stripe_customer_id?: string | null;
           paystack_subscription_code?: string | null;
+          subscription_interval?: string | null;
           created_at?: string;
           updated_at?: string;
         };

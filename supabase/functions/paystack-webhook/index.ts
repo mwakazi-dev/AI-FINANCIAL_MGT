@@ -29,7 +29,8 @@ async function verifySignature(payload: string, signature: string): Promise<bool
 async function setPremium(
   userId: string,
   expiresAt: string | null,
-  paystackSubscriptionCode: string | null
+  paystackSubscriptionCode: string | null,
+  interval: string | null = null
 ) {
   await supabase
     .from('profiles')
@@ -37,6 +38,7 @@ async function setPremium(
       subscription_tier: 'premium',
       subscription_expires_at: expiresAt,
       ...(paystackSubscriptionCode && { paystack_subscription_code: paystackSubscriptionCode }),
+      ...(interval && { subscription_interval: interval }),
     })
     .eq('id', userId);
 }
@@ -72,6 +74,7 @@ Deno.serve(async (req) => {
       case 'charge.success': {
         const data = event.data as {
           metadata?: { user_id?: string };
+          plan?: { interval?: string };
           subscription?: { subscription_code?: string; next_payment_date?: string };
         };
         const userId = data.metadata?.user_id;
@@ -81,24 +84,27 @@ Deno.serve(async (req) => {
           ? new Date(sub.next_payment_date).toISOString()
           : null;
         const subCode = sub?.subscription_code ?? null;
-        await setPremium(userId, expiresAt, subCode);
+        const interval = data.plan?.interval ?? null;
+        await setPremium(userId, expiresAt, subCode, interval);
         break;
       }
       case 'subscription.create': {
         const data = event.data as {
           subscription_code?: string;
           next_payment_date?: string;
+          plan?: { interval?: string };
           customer?: { email?: string };
         };
         const subCode = data.subscription_code ?? null;
         const expiresAt = data.next_payment_date
           ? new Date(data.next_payment_date).toISOString()
           : null;
+        const interval = data.plan?.interval ?? null;
         const email = data.customer?.email;
         if (!email) break;
         const { data: list } = await supabase.auth.admin.listUsers({ perPage: 500 });
         const u = list?.users?.find((x) => x.email === email);
-        if (u) await setPremium(u.id, expiresAt, subCode);
+        if (u) await setPremium(u.id, expiresAt, subCode, interval);
         break;
       }
       case 'subscription.disable':
