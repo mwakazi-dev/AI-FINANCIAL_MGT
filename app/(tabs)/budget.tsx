@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { View, Text } from '@/components/Themed';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
@@ -57,9 +58,11 @@ export default function BudgetScreen() {
     setCategories(data ?? []);
   }, [selectedBudgetId]);
 
-  useEffect(() => {
+  // Reload every time the tab comes into focus so budgets created
+  // from the AI chat (or anywhere else) appear immediately.
+  useFocusEffect(useCallback(() => {
     loadBudgets();
-  }, [loadBudgets]);
+  }, [loadBudgets]));
 
   useEffect(() => {
     loadCategories();
