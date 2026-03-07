@@ -13,6 +13,7 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({})) as {
       access_token?: string;
       interval?: 'monthly' | 'yearly';
+      callback_url?: string;
     };
 
     let token: string | null = null;
@@ -67,6 +68,7 @@ Deno.serve(async (req) => {
         amount: 100,
         plan: planCode,
         metadata: { user_id: user.id },
+        ...(body.callback_url ? { callback_url: body.callback_url } : {}),
       }),
     });
     const json = await res.json();

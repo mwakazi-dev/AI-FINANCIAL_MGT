@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import {
   StyleSheet, TextInput, Pressable, Alert, Modal,
   FlatList, SafeAreaView, ScrollView, View, Text,
@@ -8,7 +8,7 @@ import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage, LANGUAGES, type LangCode } from '@/contexts/LanguageContext';
-import { getSubscriptionStatus } from '@/lib/subscription';
+import { useSubscription } from '@/contexts/SubscriptionContext';
 import UpgradeModal from '@/components/UpgradeModal';
 import { supabase } from '@/lib/supabase';
 
@@ -48,13 +48,8 @@ export default function ModalScreen() {
   const [currencyPickerVisible, setCurrencyPickerVisible] = useState(false);
   const [langPickerVisible, setLangPickerVisible] = useState(false);
   const [search, setSearch] = useState('');
-  const [isPremium, setIsPremium] = useState(false);
+  const { isPremium } = useSubscription();
   const [showUpgrade, setShowUpgrade] = useState(false);
-
-  useEffect(() => {
-    if (!user?.id) return;
-    getSubscriptionStatus(user.id).then(({ tier }) => setIsPremium(tier === 'premium'));
-  }, [user?.id]);
 
   const selectedCurrency = CURRENCIES.find((c) => c.code === currency);
   const filteredCurrencies = CURRENCIES.filter(

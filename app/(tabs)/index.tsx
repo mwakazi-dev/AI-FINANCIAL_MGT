@@ -1,12 +1,12 @@
 import { useRouter, useFocusEffect } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { StyleSheet, ScrollView, Pressable, View, Text } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { listWidgets, deleteWidget } from '@/lib/dashboard';
-import { getSubscriptionStatus } from '@/lib/subscription';
+import { useSubscription } from '@/contexts/SubscriptionContext';
 import { supabase } from '@/lib/supabase';
 import type { DashboardWidget, BankAccount } from '@/types/database';
 import { DashboardWidgetRenderer } from '@/components/widgets';
@@ -27,12 +27,7 @@ export default function HomeScreen() {
   ];
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
-  const [isPremium, setIsPremium] = useState(false);
-
-  useEffect(() => {
-    if (!user?.id) return;
-    getSubscriptionStatus(user.id).then(({ tier }) => setIsPremium(tier === 'premium'));
-  }, [user?.id]);
+  const { isPremium } = useSubscription();
 
   const loadWidgets = useCallback(async () => {
     if (!user?.id) return;

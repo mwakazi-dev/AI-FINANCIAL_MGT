@@ -3,6 +3,7 @@
  * Calls Edge Functions directly with fetch so we always send the auth token and read the real error.
  */
 import { supabase } from '@/lib/supabase';
+import * as Linking from 'expo-linking';
 
 const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
 const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
@@ -47,7 +48,8 @@ export async function createCheckoutSession(
   if (!token) {
     return { error: 'Please sign in to subscribe' };
   }
-  return callEdgeFunction('create-checkout-session', token, { interval });
+  const callback_url = Linking.createURL('payment-complete');
+  return callEdgeFunction('create-checkout-session', token, { interval, callback_url });
 }
 
 /** Get Paystack subscription manage URL (restore / update card). Open in browser. */

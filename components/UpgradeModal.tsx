@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { StyleSheet, View, Text, Pressable, Modal, ScrollView, ActivityIndicator, Alert, Linking, Platform } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
+import { StyleSheet, View, Text, Pressable, Modal, ScrollView, ActivityIndicator, Alert, Linking } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -27,18 +26,6 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
     t('premium_benefit_5'),
   ];
 
-  const openUrl = async (url: string) => {
-    try {
-      if (Platform.OS === 'web') {
-        window.open(url, '_blank');
-      } else {
-        await WebBrowser.openBrowserAsync(url, { presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET });
-      }
-    } catch {
-      Linking.openURL(url);
-    }
-  };
-
   const handleSubscribe = async () => {
     setLoading('subscribe');
     try {
@@ -49,8 +36,8 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
         return;
       }
       if (result.url) {
+        await Linking.openURL(result.url);
         onClose();
-        await openUrl(result.url);
       }
     } catch (e) {
       setLoading(null);
@@ -68,8 +55,8 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
         return;
       }
       if (result.url) {
+        await Linking.openURL(result.url);
         onClose();
-        await openUrl(result.url);
       }
     } catch (e) {
       setLoading(null);
