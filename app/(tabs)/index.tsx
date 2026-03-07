@@ -4,25 +4,26 @@ import { StyleSheet, ScrollView, Pressable, View, Text } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { listWidgets, deleteWidget } from '@/lib/dashboard';
 import { supabase } from '@/lib/supabase';
 import type { DashboardWidget, BankAccount } from '@/types/database';
 import { DashboardWidgetRenderer } from '@/components/widgets';
 import StockTicker from '@/components/StockTicker';
-import { SymbolView } from 'expo-symbols';
-
-const ACTIONS = [
-  { label: 'Budget',     icon: { ios: 'chart.pie.fill', android: 'pie_chart', web: 'pie_chart' }, route: '/(tabs)/budget',   emoji: '📊' },
-  { label: 'Invest',     icon: { ios: 'chart.line.uptrend.xyaxis', android: 'trending_up', web: 'trending_up' }, route: '/(tabs)/invest',   emoji: '📈' },
-  { label: 'Accounts',   icon: { ios: 'creditcard.fill', android: 'credit_card', web: 'credit_card' }, route: '/(tabs)/accounts', emoji: '🏦' },
-  { label: 'AI Agent',   icon: { ios: 'bubble.left.and.bubble.right.fill', android: 'chat', web: 'chat' }, route: '/(tabs)/chat',     emoji: '🤖' },
-] as const;
 
 export default function HomeScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const { user, profile } = useAuth();
+  const { t } = useLanguage();
   const router = useRouter();
+
+  const ACTIONS = [
+    { labelKey: 'home_action_budget'   as const, route: '/(tabs)/budget',   emoji: '📊' },
+    { labelKey: 'home_action_invest'   as const, route: '/(tabs)/invest',   emoji: '📈' },
+    { labelKey: 'home_action_accounts' as const, route: '/(tabs)/accounts', emoji: '🏦' },
+    { labelKey: 'home_action_chat'     as const, route: '/(tabs)/chat',     emoji: '✨' },
+  ];
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
 
@@ -54,7 +55,7 @@ export default function HomeScreen() {
   const totalBalance = accounts.reduce((s, a) => s + a.balance, 0);
 
   const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const greeting = hour < 12 ? t('home_greeting_morning') : hour < 17 ? t('home_greeting_afternoon') : t('home_greeting_evening');
 
   return (
     <ScrollView
@@ -79,20 +80,20 @@ export default function HomeScreen() {
 
       {/* ── Hero balance card ── */}
       <View style={[styles.heroCard, { backgroundColor: colors.hero }]}>
-        <Text style={[styles.heroLabel, { color: colors.heroText, opacity: 0.75 }]}>Total Balance</Text>
+        <Text style={[styles.heroLabel, { color: colors.heroText, opacity: 0.75 }]}>{t('home_total_balance')}</Text>
         <Text style={[styles.heroAmount, { color: colors.heroText }]}>
           {currency} {totalBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         </Text>
         <View style={styles.heroStats}>
           <View style={styles.heroStat}>
-            <Text style={[styles.heroStatLabel, { color: colors.heroText, opacity: 0.7 }]}>Monthly Income</Text>
+            <Text style={[styles.heroStatLabel, { color: colors.heroText, opacity: 0.7 }]}>{t('home_monthly_income')}</Text>
             <Text style={[styles.heroStatValue, { color: colors.heroText }]}>
               {currency} {Number(monthlyIncome).toLocaleString()}
             </Text>
           </View>
           <View style={[styles.heroStatDivider, { backgroundColor: colors.heroText, opacity: 0.2 }]} />
           <View style={styles.heroStat}>
-            <Text style={[styles.heroStatLabel, { color: colors.heroText, opacity: 0.7 }]}>Accounts</Text>
+            <Text style={[styles.heroStatLabel, { color: colors.heroText, opacity: 0.7 }]}>{t('home_accounts')}</Text>
             <Text style={[styles.heroStatValue, { color: colors.heroText }]}>{accounts.length}</Text>
           </View>
         </View>
@@ -104,23 +105,23 @@ export default function HomeScreen() {
       </View>
 
       {/* ── Quick actions 2×2 grid ── */}
-      <Text style={[styles.sectionTitle, { color: colors.text }]}>Quick actions</Text>
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('home_quick_actions')}</Text>
       <View style={styles.actionGrid}>
         {ACTIONS.map((a) => (
           <Pressable
-            key={a.label}
+            key={a.labelKey}
             style={[styles.actionTile, { backgroundColor: colors.card, borderColor: colors.border }]}
             onPress={() => router.push(a.route as any)}>
             <View style={[styles.actionIconWrap, { backgroundColor: colors.tintMuted }]}>
               <Text style={styles.actionEmoji}>{a.emoji}</Text>
             </View>
-            <Text style={[styles.actionLabel, { color: colors.text }]}>{a.label}</Text>
+            <Text style={[styles.actionLabel, { color: colors.text }]}>{t(a.labelKey)}</Text>
           </Pressable>
         ))}
       </View>
 
       {/* ── Market ticker ── */}
-      <Text style={[styles.sectionTitle, { color: colors.text }]}>Markets</Text>
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('home_market')}</Text>
       <View style={[styles.tickerCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <StockTicker compact />
       </View>
@@ -129,7 +130,7 @@ export default function HomeScreen() {
       <View style={styles.widgetHeader}>
         <Text style={[styles.sectionTitle, { color: colors.text }]}>Dashboard</Text>
         <Pressable onPress={() => router.push('/(tabs)/chat')}>
-          <Text style={[styles.addWidgetLink, { color: colors.tint }]}>+ Add widget</Text>
+          <Text style={[styles.addWidgetLink, { color: colors.tint }]}>+ {t('add')}</Text>
         </Pressable>
       </View>
 
@@ -137,10 +138,10 @@ export default function HomeScreen() {
         <Pressable
           style={[styles.emptyWidgetCard, { backgroundColor: colors.card, borderColor: colors.border }]}
           onPress={() => router.push('/(tabs)/chat')}>
-          <Text style={styles.emptyWidgetEmoji}>🤖</Text>
-          <Text style={[styles.emptyWidgetTitle, { color: colors.text }]}>Ask the AI agent</Text>
+          <Text style={styles.emptyWidgetEmoji}>✨</Text>
+          <Text style={[styles.emptyWidgetTitle, { color: colors.text }]}>{t('home_dashboard_empty')}</Text>
           <Text style={[styles.emptyWidgetSub, { color: colors.textSecondary }]}>
-            "Show my spending", "Budget progress", "Income vs expenses"
+            {t('home_dashboard_hint')}
           </Text>
         </Pressable>
       ) : (

@@ -5,17 +5,12 @@ import {
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 import { getInvestmentAdvice, type InvestmentAdvice } from '@/lib/ai';
 import StockTicker from '@/components/StockTicker';
 
 type RiskKey = 'conservative' | 'moderate' | 'aggressive';
-
-const RISK_OPTIONS: { key: RiskKey; label: string; desc: string; emoji: string }[] = [
-  { key: 'conservative', label: 'Conservative', desc: 'Stable, low-risk returns', emoji: '🛡️' },
-  { key: 'moderate',     label: 'Moderate',     desc: 'Balanced growth & safety', emoji: '⚖️' },
-  { key: 'aggressive',   label: 'Aggressive',   desc: 'High growth, higher risk', emoji: '🚀' },
-];
 
 const RISK_COLORS: Record<RiskKey, string> = {
   conservative: '#059669',
@@ -27,6 +22,13 @@ export default function InvestScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const { user, profile, refreshProfile } = useAuth();
+  const { t } = useLanguage();
+
+  const RISK_OPTIONS: { key: RiskKey; labelKey: 'invest_risk_low' | 'invest_risk_med' | 'invest_risk_high'; desc: string; emoji: string }[] = [
+    { key: 'conservative', labelKey: 'invest_risk_low', desc: 'Stable, low-risk returns', emoji: '🛡️' },
+    { key: 'moderate',     labelKey: 'invest_risk_med', desc: 'Balanced growth & safety', emoji: '⚖️' },
+    { key: 'aggressive',   labelKey: 'invest_risk_high', desc: 'High growth, higher risk', emoji: '🚀' },
+  ];
   const [advice, setAdvice] = useState<InvestmentAdvice | null>(null);
   const [loading, setLoading] = useState(false);
   const [goal, setGoal] = useState('');
@@ -61,7 +63,7 @@ export default function InvestScreen() {
 
       {/* Header */}
       <View style={styles.pageHeader}>
-        <Text style={[styles.pageTitle, { color: colors.text }]}>Invest</Text>
+        <Text style={[styles.pageTitle, { color: colors.text }]}>{t('invest_title')}</Text>
         <View style={[styles.riskBadge, { backgroundColor: riskColor + '20' }]}>
           <View style={[styles.riskDot, { backgroundColor: riskColor }]} />
           <Text style={[styles.riskBadgeText, { color: riskColor }]}>{risk}</Text>
@@ -74,7 +76,7 @@ export default function InvestScreen() {
 
       {/* Risk selector */}
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <Text style={[styles.cardTitle, { color: colors.text }]}>Risk profile</Text>
+        <Text style={[styles.cardTitle, { color: colors.text }]}>{t('invest_risk_label')}</Text>
         <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
           Tailors AI investment suggestions to your comfort level.
         </Text>
@@ -93,7 +95,7 @@ export default function InvestScreen() {
                 disabled={updatingRisk}>
                 <Text style={styles.riskEmoji}>{opt.emoji}</Text>
                 <Text style={[styles.riskTileLabel, { color: sel ? rc : colors.text }]}>
-                  {opt.label}
+                  {t(opt.labelKey)}
                 </Text>
                 <Text style={[styles.riskTileDesc, { color: colors.textSecondary }]}>
                   {opt.desc}
@@ -111,7 +113,7 @@ export default function InvestScreen() {
 
       {/* Get advice */}
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <Text style={[styles.cardTitle, { color: colors.text }]}>AI investment advice</Text>
+        <Text style={[styles.cardTitle, { color: colors.text }]}>{t('invest_advice')}</Text>
         <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
           Get personalized investment options based on your risk profile.
         </Text>

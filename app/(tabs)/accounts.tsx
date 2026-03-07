@@ -6,6 +6,7 @@ import {
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase, ensureSession } from '@/lib/supabase';
 import type { BankAccount } from '@/types/database';
 import { useFocusEffect } from 'expo-router';
@@ -24,6 +25,7 @@ export default function AccountsScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const { user, profile, session } = useAuth();
+  const { t } = useLanguage();
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -98,8 +100,8 @@ export default function AccountsScreen() {
     return (
       <View style={[styles.centered, { backgroundColor: colors.background }]}>
         <Text style={styles.centeredEmoji}>🏦</Text>
-        <Text style={[styles.centeredTitle, { color: colors.text }]}>Bank accounts</Text>
-        <Text style={[styles.centeredSub, { color: colors.textSecondary }]}>Sign in to track your accounts.</Text>
+        <Text style={[styles.centeredTitle, { color: colors.text }]}>{t('accounts_title')}</Text>
+        <Text style={[styles.centeredSub, { color: colors.textSecondary }]}>{t('sign_out')}</Text>
       </View>
     );
   }
@@ -110,15 +112,15 @@ export default function AccountsScreen() {
 
         {/* Header */}
         <View style={styles.pageHeader}>
-          <Text style={[styles.pageTitle, { color: colors.text }]}>Accounts</Text>
+          <Text style={[styles.pageTitle, { color: colors.text }]}>{t('accounts_title')}</Text>
           <Pressable style={[styles.addBtn, { backgroundColor: colors.tint }]} onPress={openAdd}>
-            <Text style={styles.addBtnText}>+ Add</Text>
+            <Text style={styles.addBtnText}>+ {t('add')}</Text>
           </Pressable>
         </View>
 
         {/* Total balance hero */}
         <View style={[styles.heroCard, { backgroundColor: colors.hero }]}>
-          <Text style={[styles.heroLabel, { color: colors.heroText, opacity: 0.75 }]}>Net Worth</Text>
+          <Text style={[styles.heroLabel, { color: colors.heroText, opacity: 0.75 }]}>{t('accounts_total')}</Text>
           <Text style={[styles.heroAmount, { color: colors.heroText }]}>
             {defaultCurrency} {totalBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </Text>
@@ -132,12 +134,12 @@ export default function AccountsScreen() {
         ) : accounts.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <Text style={styles.emptyEmoji}>🏦</Text>
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>No accounts yet</Text>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>{t('accounts_empty')}</Text>
             <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
-              Add your bank accounts to track total net worth.
+              {t('accounts_add')}
             </Text>
             <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={openAdd}>
-              <Text style={styles.primaryBtnText}>Add first account</Text>
+              <Text style={styles.primaryBtnText}>{t('accounts_add')}</Text>
             </Pressable>
           </View>
         ) : (
@@ -180,50 +182,50 @@ export default function AccountsScreen() {
         <SafeAreaView style={[styles.modalContainer, { backgroundColor: colors.background }]}>
           <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
             <Text style={[styles.modalTitle, { color: colors.text }]}>
-              {editingId ? 'Edit account' : 'Add account'}
+              {editingId ? t('edit') : t('accounts_add')}
             </Text>
             <Pressable onPress={closeForm}>
-              <Text style={[styles.modalClose, { color: colors.tint }]}>Cancel</Text>
+              <Text style={[styles.modalClose, { color: colors.tint }]}>{t('cancel')}</Text>
             </Pressable>
           </View>
 
           <ScrollView contentContainerStyle={styles.modalContent} keyboardShouldPersistTaps="handled">
-            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Account name</Text>
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('accounts_name')}</Text>
             <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
               placeholder="e.g. NCBA Savings" placeholderTextColor={colors.textSecondary}
               value={name} onChangeText={setName} />
 
-            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Account type</Text>
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('accounts_type')}</Text>
             <View style={styles.typeGrid}>
-              {ACCOUNT_TYPES.map((t) => {
-                const sel = accountType === t.value;
+              {ACCOUNT_TYPES.map((acType) => {
+                const sel = accountType === acType.value;
                 return (
-                  <Pressable key={t.value}
+                  <Pressable key={acType.value}
                     style={[styles.typeTile, {
                       backgroundColor: sel ? colors.tint + '15' : colors.card,
                       borderColor: sel ? colors.tint : colors.border, borderWidth: sel ? 2 : 1,
                     }]}
-                    onPress={() => setAccountType(t.value)}>
-                    <Text style={styles.typeEmoji}>{t.emoji}</Text>
-                    <Text style={[styles.typeLabel, { color: sel ? colors.tint : colors.text }]}>{t.label}</Text>
+                    onPress={() => setAccountType(acType.value)}>
+                    <Text style={styles.typeEmoji}>{acType.emoji}</Text>
+                    <Text style={[styles.typeLabel, { color: sel ? colors.tint : colors.text }]}>{acType.label}</Text>
                   </Pressable>
                 );
               })}
             </View>
 
-            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Balance</Text>
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('accounts_balance')}</Text>
             <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
               placeholder="0.00" placeholderTextColor={colors.textSecondary}
               value={balance} onChangeText={setBalance} keyboardType="decimal-pad" />
 
-            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Currency</Text>
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('currency')}</Text>
             <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
               placeholder="USD" placeholderTextColor={colors.textSecondary}
               value={currency} onChangeText={setCurrency} autoCapitalize="characters" />
 
             <Pressable style={[styles.saveBtn, { backgroundColor: colors.tint }]}
               onPress={save} disabled={saving}>
-              {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>Save account</Text>}
+              {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>{t('save')}</Text>}
             </Pressable>
           </ScrollView>
         </SafeAreaView>

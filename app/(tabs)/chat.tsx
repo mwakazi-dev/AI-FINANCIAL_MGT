@@ -13,6 +13,7 @@ import {
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 import { sendChatMessage } from '@/lib/ai';
 import { parseAddWidgetIntent, createWidget, getWidgetTitle } from '@/lib/dashboard';
@@ -24,7 +25,7 @@ import {
 import type { ChatMessage as ChatMessageType, ChatSession } from '@/types/database';
 
 const AGENT_NAME = 'Akili';
-const AGENT_TAGLINE = 'Msaidizi wa Fedha'; // "Financial Assistant" in Swahili
+// tagline is now provided by t('akili_tagline') which respects language choice
 const AGENT_COLOR = '#0D9488';
 
 const SUGGESTIONS = [
@@ -82,6 +83,7 @@ export default function ChatScreen() {
   const colors = Colors[colorScheme];
   const router = useRouter();
   const { user } = useAuth();
+  const { t } = useLanguage();
   const canPersist = !!user?.id;
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -269,16 +271,16 @@ export default function ChatScreen() {
           <View style={styles.headerLeft}>
             <AkiliBubble size={40} />
             <View>
-              <Text style={[styles.headerName, { color: colors.text }]}>{AGENT_NAME}</Text>
-              <View style={styles.headerStatus}>
-                <View style={[styles.statusDot, { backgroundColor: colors.positive }]} />
-                <Text style={[styles.headerTagline, { color: colors.textSecondary }]}>{AGENT_TAGLINE}</Text>
-              </View>
+            <Text style={[styles.headerName, { color: colors.text }]}>{AGENT_NAME}</Text>
+            <View style={styles.headerStatus}>
+              <View style={[styles.statusDot, { backgroundColor: colors.positive }]} />
+              <Text style={[styles.headerTagline, { color: colors.textSecondary }]}>{t('akili_tagline')}</Text>
+            </View>
             </View>
           </View>
           <Pressable style={[styles.newChatIconBtn, { backgroundColor: colors.tintMuted }]}
             onPress={startNewSession}>
-            <Text style={[styles.newChatIconText, { color: colors.tint }]}>✎</Text>
+            <Text style={[styles.newChatIconText, { color: colors.tint }]} accessibilityLabel={t('akili_new')}>✎</Text>
           </Pressable>
         </View>
 
@@ -316,14 +318,14 @@ export default function ChatScreen() {
             <View style={styles.welcomeWrap}>
               <AkiliBubble size={72} />
               <Text style={[styles.welcomeName, { color: colors.text }]}>{AGENT_NAME}</Text>
-              <Text style={[styles.welcomeTagline, { color: colors.textSecondary }]}>{AGENT_TAGLINE}</Text>
+              <Text style={[styles.welcomeTagline, { color: colors.textSecondary }]}>{t('akili_tagline')}</Text>
               <Text style={[styles.welcomeDesc, { color: colors.textSecondary }]}>
-                Habari! I'm your AI finance assistant. Ask me about your{'\n'}budget, accounts, investments, or anything money.
+                {t('akili_greeting')}
               </Text>
               {!hasSession && (
                 <Pressable style={[styles.startBtn, { backgroundColor: colors.tint }]}
                   onPress={startNewSession}>
-                  <Text style={styles.startBtnText}>Anza mazungumzo →</Text>
+                  <Text style={styles.startBtnText}>{t('akili_start')} →</Text>
                 </Pressable>
               )}
               {hasSession && (
@@ -401,11 +403,11 @@ export default function ChatScreen() {
                   onPress={confirmSaveBudget} disabled={savingBudget}>
                   {savingBudget
                     ? <ActivityIndicator color="#fff" size="small" />
-                    : <Text style={styles.budgetSaveBtnText}>✓ Hifadhi bajeti</Text>}
+                    : <Text style={styles.budgetSaveBtnText}>✓ {t('akili_budget_save')}</Text>}
                 </Pressable>
                 <Pressable style={[styles.budgetDiscardBtn, { borderColor: colors.border }]}
                   onPress={dismissBudget} disabled={savingBudget}>
-                  <Text style={[styles.budgetDiscardText, { color: colors.textSecondary }]}>✕ Discard</Text>
+                  <Text style={[styles.budgetDiscardText, { color: colors.textSecondary }]}>✕ {t('discard')}</Text>
                 </Pressable>
               </View>
             </View>
@@ -416,7 +418,7 @@ export default function ChatScreen() {
             <Pressable style={[styles.viewBudgetBtn, { backgroundColor: colors.tintMuted, borderColor: colors.tint }]}
               onPress={() => { setBudgetSaved(false); router.push('/(tabs)/budget'); }}>
               <Text style={[styles.viewBudgetText, { color: colors.tint }]}>
-                Angalia bajeti → View Budget Tab
+                {t('akili_view_budget')} →
               </Text>
             </Pressable>
           )}
@@ -426,7 +428,7 @@ export default function ChatScreen() {
         <View style={[styles.inputBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
           <TextInput
             style={[styles.input, { color: colors.text, backgroundColor: colors.card, borderColor: colors.border }]}
-            placeholder="Uliza Akili kitu chochote…"
+            placeholder={t('akili_placeholder')}
             placeholderTextColor={colors.textSecondary}
             value={input} onChangeText={setInput}
             onSubmitEditing={sendMessage}

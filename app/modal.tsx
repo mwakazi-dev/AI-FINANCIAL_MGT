@@ -7,6 +7,7 @@ import {
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage, LANGUAGES, type LangCode } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 
 const CURRENCIES = [
@@ -36,19 +37,22 @@ export default function ModalScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const { user, profile, refreshProfile, signOut } = useAuth();
+  const { t, lang, setLang } = useLanguage();
   const router = useRouter();
 
   const [income, setIncome] = useState(String(profile?.monthly_income ?? ''));
   const [currency, setCurrency] = useState(profile?.currency ?? 'USD');
   const [saving, setSaving] = useState(false);
-  const [pickerVisible, setPickerVisible] = useState(false);
+  const [currencyPickerVisible, setCurrencyPickerVisible] = useState(false);
+  const [langPickerVisible, setLangPickerVisible] = useState(false);
   const [search, setSearch] = useState('');
 
-  const selected = CURRENCIES.find((c) => c.code === currency);
-  const filtered = CURRENCIES.filter(
+  const selectedCurrency = CURRENCIES.find((c) => c.code === currency);
+  const filteredCurrencies = CURRENCIES.filter(
     (c) => c.code.toLowerCase().includes(search.toLowerCase()) ||
            c.name.toLowerCase().includes(search.toLowerCase())
   );
+  const selectedLang = LANGUAGES.find((l) => l.code === lang);
 
   const save = async () => {
     if (!user?.id) return;
@@ -58,7 +62,7 @@ export default function ModalScreen() {
       .update({ monthly_income: isNaN(num) ? 0 : num, currency: currency.trim() || 'USD' })
       .eq('id', user.id);
     setSaving(false);
-    if (error) Alert.alert('Error', error.message);
+    if (error) Alert.alert(t('error'), error.message);
     else { await refreshProfile(); router.back(); }
   };
 
@@ -66,7 +70,7 @@ export default function ModalScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
 
-        {/* Profile section */}
+        {/* Profile hero card */}
         <View style={[styles.profileCard, { backgroundColor: colors.hero }]}>
           <View style={styles.avatarRow}>
             <View style={[styles.avatar, { backgroundColor: 'rgba(255,255,255,0.2)' }]}>
@@ -85,19 +89,21 @@ export default function ModalScreen() {
           </View>
         </View>
 
-        {/* Settings section */}
-        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>Finances</Text>
+        {/* Finances section */}
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
+          {t('finances_section')}
+        </Text>
         <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
 
-          {/* Monthly income row */}
+          {/* Monthly income */}
           <View style={[styles.settingsRow, { borderBottomColor: colors.border }]}>
             <View style={styles.settingsRowLeft}>
               <View style={[styles.settingsIcon, { backgroundColor: colors.positiveMuted }]}>
                 <Text style={styles.settingsEmoji}>💰</Text>
               </View>
               <View>
-                <Text style={[styles.settingsLabel, { color: colors.text }]}>Monthly income</Text>
-                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>Used for budget planning</Text>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('monthly_income')}</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>{t('income_hint')}</Text>
               </View>
             </View>
             <TextInput
@@ -110,16 +116,18 @@ export default function ModalScreen() {
             />
           </View>
 
-          {/* Currency row */}
-          <Pressable style={styles.settingsRow} onPress={() => { setSearch(''); setPickerVisible(true); }}>
+          {/* Currency */}
+          <Pressable
+            style={[styles.settingsRow, { borderBottomColor: colors.border }]}
+            onPress={() => { setSearch(''); setCurrencyPickerVisible(true); }}>
             <View style={styles.settingsRowLeft}>
               <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
                 <Text style={styles.settingsEmoji}>💱</Text>
               </View>
               <View>
-                <Text style={[styles.settingsLabel, { color: colors.text }]}>Currency</Text>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('currency')}</Text>
                 <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>
-                  {selected?.flag} {selected?.name ?? currency}
+                  {selectedCurrency?.flag} {selectedCurrency?.name ?? currency}
                 </Text>
               </View>
             </View>
@@ -128,51 +136,77 @@ export default function ModalScreen() {
               <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
             </View>
           </Pressable>
+
+          {/* Language */}
+          <Pressable style={styles.settingsRow} onPress={() => setLangPickerVisible(true)}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.accentMuted ?? colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>🌍</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('language')}</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>
+                  {selectedLang?.flag} {selectedLang?.localName}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.settingsChevronRow}>
+              <Text style={[styles.settingsCurrencyCode, { color: colors.tint }]}>
+                {lang.toUpperCase()}
+              </Text>
+              <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
+            </View>
+          </Pressable>
         </View>
 
-        <Pressable style={[styles.saveBtn, { backgroundColor: saving ? colors.border : colors.tint }]}
+        <Pressable
+          style={[styles.saveBtn, { backgroundColor: saving ? colors.border : colors.tint }]}
           onPress={save} disabled={saving}>
-          <Text style={styles.saveBtnText}>{saving ? 'Saving…' : 'Save changes'}</Text>
+          <Text style={styles.saveBtnText}>{saving ? t('saving') : t('save')}</Text>
         </Pressable>
 
-        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>Account</Text>
+        {/* Account section */}
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
+          {t('account_section')}
+        </Text>
         <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <Pressable style={styles.settingsRow} onPress={() => { router.back(); signOut(); }}>
             <View style={styles.settingsRowLeft}>
               <View style={[styles.settingsIcon, { backgroundColor: colors.negativeMuted }]}>
                 <Text style={styles.settingsEmoji}>🚪</Text>
               </View>
-              <Text style={[styles.settingsLabel, { color: colors.negative }]}>Sign out</Text>
+              <Text style={[styles.settingsLabel, { color: colors.negative }]}>{t('sign_out')}</Text>
             </View>
             <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
           </Pressable>
         </View>
       </ScrollView>
 
-      {/* Currency picker modal */}
-      <Modal visible={pickerVisible} animationType="slide" presentationStyle="pageSheet"
-        onRequestClose={() => setPickerVisible(false)}>
+      {/* ── Currency picker modal ── */}
+      <Modal visible={currencyPickerVisible} animationType="slide" presentationStyle="pageSheet"
+        onRequestClose={() => setCurrencyPickerVisible(false)}>
         <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
           <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
-            <Text style={[styles.pickerTitle, { color: colors.text }]}>Select Currency</Text>
-            <Pressable onPress={() => setPickerVisible(false)}>
-              <Text style={[styles.pickerDone, { color: colors.tint }]}>Done</Text>
+            <Text style={[styles.pickerTitle, { color: colors.text }]}>{t('currency')}</Text>
+            <Pressable onPress={() => setCurrencyPickerVisible(false)}>
+              <Text style={[styles.pickerDone, { color: colors.tint }]}>{t('done')}</Text>
             </Pressable>
           </View>
           <View style={{ padding: 16 }}>
             <TextInput
               style={[styles.searchInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
-              placeholder="Search…" placeholderTextColor={colors.textSecondary}
+              placeholder={t('search')} placeholderTextColor={colors.textSecondary}
               value={search} onChangeText={setSearch} autoFocus
             />
           </View>
-          <FlatList data={filtered} keyExtractor={(i) => i.code} keyboardShouldPersistTaps="handled"
+          <FlatList data={filteredCurrencies} keyExtractor={(i) => i.code} keyboardShouldPersistTaps="handled"
             renderItem={({ item }) => {
               const sel = item.code === currency;
               return (
-                <Pressable style={[styles.currencyRow, { borderBottomColor: colors.border },
-                  sel && { backgroundColor: colors.tint + '12' }]}
-                  onPress={() => { setCurrency(item.code); setPickerVisible(false); }}>
+                <Pressable
+                  style={[styles.currencyRow, { borderBottomColor: colors.border },
+                    sel && { backgroundColor: colors.tint + '12' }]}
+                  onPress={() => { setCurrency(item.code); setCurrencyPickerVisible(false); }}>
                   <Text style={styles.currencyFlag}>{item.flag}</Text>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.currencyCode, { color: colors.text }]}>{item.code}</Text>
@@ -180,6 +214,44 @@ export default function ModalScreen() {
                   </View>
                   <Text style={[styles.currencySymbol, { color: colors.textSecondary }]}>{item.symbol}</Text>
                   {sel && <Text style={[styles.currencyCheck, { color: colors.tint }]}>✓</Text>}
+                </Pressable>
+              );
+            }}
+          />
+        </SafeAreaView>
+      </Modal>
+
+      {/* ── Language picker modal ── */}
+      <Modal visible={langPickerVisible} animationType="slide" presentationStyle="pageSheet"
+        onRequestClose={() => setLangPickerVisible(false)}>
+        <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
+          <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
+            <Text style={[styles.pickerTitle, { color: colors.text }]}>{t('language')}</Text>
+            <Pressable onPress={() => setLangPickerVisible(false)}>
+              <Text style={[styles.pickerDone, { color: colors.tint }]}>{t('done')}</Text>
+            </Pressable>
+          </View>
+          <FlatList
+            data={LANGUAGES}
+            keyExtractor={(i) => i.code}
+            contentContainerStyle={{ paddingTop: 8 }}
+            renderItem={({ item }) => {
+              const sel = item.code === lang;
+              return (
+                <Pressable
+                  style={[styles.langRow, { borderBottomColor: colors.border },
+                    sel && { backgroundColor: colors.tint + '12' }]}
+                  onPress={() => { setLang(item.code as LangCode); setLangPickerVisible(false); }}>
+                  <Text style={styles.langFlag}>{item.flag}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.langLocalName, { color: colors.text }]}>{item.localName}</Text>
+                    <Text style={[styles.langEnglishName, { color: colors.textSecondary }]}>{item.name}</Text>
+                  </View>
+                  {sel && (
+                    <View style={[styles.langCheck, { backgroundColor: colors.tint }]}>
+                      <Text style={styles.langCheckText}>✓</Text>
+                    </View>
+                  )}
                 </Pressable>
               );
             }}
@@ -229,6 +301,7 @@ const styles = StyleSheet.create({
   saveBtn: { marginHorizontal: 20, borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginBottom: 28 },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
 
+  // Shared picker styles
   pickerContainer: { flex: 1 },
   pickerHeader: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
@@ -237,6 +310,8 @@ const styles = StyleSheet.create({
   pickerTitle: { fontSize: 18, fontWeight: '700' },
   pickerDone: { fontSize: 16, fontWeight: '600' },
   searchInput: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, fontSize: 16 },
+
+  // Currency rows
   currencyRow: {
     flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20,
     paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, gap: 14,
@@ -246,4 +321,18 @@ const styles = StyleSheet.create({
   currencyName: { fontSize: 13, marginTop: 2 },
   currencySymbol: { fontSize: 16, fontWeight: '500', minWidth: 32, textAlign: 'right' },
   currencyCheck: { fontSize: 18, fontWeight: '700', marginLeft: 8 },
+
+  // Language rows
+  langRow: {
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20,
+    paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth, gap: 16,
+  },
+  langFlag: { fontSize: 30 },
+  langLocalName: { fontSize: 17, fontWeight: '700' },
+  langEnglishName: { fontSize: 13, marginTop: 2 },
+  langCheck: {
+    width: 28, height: 28, borderRadius: 14,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  langCheckText: { color: '#fff', fontWeight: '800', fontSize: 14 },
 });

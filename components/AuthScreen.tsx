@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 
 type Mode = 'login' | 'signup';
@@ -12,6 +13,7 @@ type Mode = 'login' | 'signup';
 export default function AuthScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
+  const { t } = useLanguage();
   const [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -81,7 +83,7 @@ export default function AuthScreen() {
             <Pressable key={m} style={[styles.tab, mode === m && { backgroundColor: colors.tint }]}
               onPress={() => { setMode(m); setMessage(null); }}>
               <Text style={[styles.tabText, { color: mode === m ? '#fff' : colors.textSecondary }]}>
-                {m === 'login' ? 'Log in' : 'Sign up'}
+                {m === 'login' ? t('auth_login') : t('auth_signup')}
               </Text>
             </Pressable>
           ))}
@@ -104,20 +106,20 @@ export default function AuthScreen() {
 
           {mode === 'signup' && (
             <>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Full name</Text>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>{t('auth_name')}</Text>
               <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
                 placeholder="e.g. Johnson Mwakazi" placeholderTextColor={colors.textSecondary}
                 value={fullName} onChangeText={setFullName} />
             </>
           )}
 
-          <Text style={[styles.label, { color: colors.textSecondary }]}>Email</Text>
+          <Text style={[styles.label, { color: colors.textSecondary }]}>{t('auth_email')}</Text>
           <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
             placeholder="you@example.com" placeholderTextColor={colors.textSecondary}
             value={email} onChangeText={(t) => { setEmail(t); clearMessage(); }}
             keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />
 
-          <Text style={[styles.label, { color: colors.textSecondary }]}>Password</Text>
+          <Text style={[styles.label, { color: colors.textSecondary }]}>{t('auth_password')}</Text>
           <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
             placeholder="••••••••" placeholderTextColor={colors.textSecondary}
             value={password} onChangeText={(t) => { setPassword(t); clearMessage(); }}
@@ -125,14 +127,14 @@ export default function AuthScreen() {
 
           {mode === 'signup' && (
             <>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Confirm password</Text>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>{t('auth_password')} ✕2</Text>
               <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
                 placeholder="••••••••" placeholderTextColor={colors.textSecondary}
                 value={confirmPassword} onChangeText={(t) => { setConfirmPassword(t); clearMessage(); }}
                 secureTextEntry />
               <View style={[styles.verifyNotice, { backgroundColor: colors.tintMuted }]}>
                 <Text style={[styles.verifyText, { color: colors.tint }]}>
-                  📧 You'll receive a verification email before you can log in.
+                  📧 {t('auth_verify_body')}
                 </Text>
               </View>
             </>
@@ -142,7 +144,7 @@ export default function AuthScreen() {
             onPress={mode === 'login' ? handleLogin : handleSignUp} disabled={loading}>
             {loading
               ? <ActivityIndicator color="#fff" />
-              : <Text style={styles.primaryBtnText}>{mode === 'login' ? 'Log in' : 'Create account'}</Text>}
+              : <Text style={styles.primaryBtnText}>{mode === 'login' ? t('auth_login_btn') : t('auth_signup_btn')}</Text>}
           </Pressable>
 
           {mode === 'login' && (
@@ -156,7 +158,7 @@ export default function AuthScreen() {
           {mode === 'login' ? "Don't have an account? " : 'Already have an account? '}
           <Text style={{ color: colors.tint, fontWeight: '700' }}
             onPress={() => { setMode(mode === 'login' ? 'signup' : 'login'); setMessage(null); }}>
-            {mode === 'login' ? 'Sign up' : 'Log in'}
+            {mode === 'login' ? t('auth_signup') : t('auth_login')}
           </Text>
         </Text>
       </ScrollView>

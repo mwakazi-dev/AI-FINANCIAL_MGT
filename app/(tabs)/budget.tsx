@@ -7,6 +7,7 @@ import { useFocusEffect } from 'expo-router';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 import { getBudgetInsights, type BudgetInsight } from '@/lib/ai';
 import type { Budget as BudgetType, BudgetCategory } from '@/types/database';
@@ -25,6 +26,7 @@ export default function BudgetScreen() {
   const [loading, setLoading] = useState(true);
   const [showAddCategory, setShowAddCategory] = useState(false);
 
+  const { t } = useLanguage();
   const income = profile?.monthly_income ?? 0;
   const currency = profile?.currency ?? 'USD';
 
@@ -111,21 +113,21 @@ export default function BudgetScreen() {
 
       {/* ── Header ── */}
       <View style={styles.pageHeader}>
-        <Text style={[styles.pageTitle, { color: colors.text }]}>Budget</Text>
+        <Text style={[styles.pageTitle, { color: colors.text }]}>{t('budget_title')}</Text>
         <Pressable style={[styles.newBtn, { backgroundColor: colors.tint }]} onPress={createBudget}>
-          <Text style={styles.newBtnText}>+ New</Text>
+          <Text style={styles.newBtnText}>+ {t('add')}</Text>
         </Pressable>
       </View>
 
       {!budgets.length ? (
         <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <Text style={styles.emptyEmoji}>📊</Text>
-          <Text style={[styles.emptyTitle, { color: colors.text }]}>No budgets yet</Text>
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>{t('budget_empty_title')}</Text>
           <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-            Create a monthly budget to start tracking your spending.
+            {t('budget_empty_sub')}
           </Text>
           <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={createBudget}>
-            <Text style={styles.primaryBtnText}>Create first budget</Text>
+            <Text style={styles.primaryBtnText}>{t('budget_add')}</Text>
           </Pressable>
         </View>
       ) : (
@@ -156,7 +158,7 @@ export default function BudgetScreen() {
               <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.summaryTop}>
                   <View>
-                    <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Total budget</Text>
+                    <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>{t('budget_total')}</Text>
                     <Text style={[styles.summaryTotal, { color: colors.text }]}>
                       {currency} {Number(selectedBudget.total_amount).toLocaleString()}
                     </Text>
@@ -166,13 +168,13 @@ export default function BudgetScreen() {
                       <Text style={[styles.summaryStatVal, { color: colors.negative }]}>
                         {currency} {totalSpent.toLocaleString()}
                       </Text>
-                      <Text style={[styles.summaryStatLabel, { color: colors.textSecondary }]}>Spent</Text>
+                      <Text style={[styles.summaryStatLabel, { color: colors.textSecondary }]}>{t('budget_spent')}</Text>
                     </View>
                     <View style={styles.summaryStatItem}>
                       <Text style={[styles.summaryStatVal, { color: colors.positive }]}>
                         {currency} {remaining.toLocaleString()}
                       </Text>
-                      <Text style={[styles.summaryStatLabel, { color: colors.textSecondary }]}>Left</Text>
+                      <Text style={[styles.summaryStatLabel, { color: colors.textSecondary }]}>{t('budget_remaining')}</Text>
                     </View>
                   </View>
                 </View>
@@ -191,10 +193,10 @@ export default function BudgetScreen() {
               {/* Categories */}
               <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.sectionHeader}>
-                  <Text style={[styles.sectionTitle, { color: colors.text }]}>Categories</Text>
+                  <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('budget_categories')}</Text>
                   <Pressable onPress={() => setShowAddCategory((v) => !v)}>
                     <Text style={[styles.sectionAction, { color: colors.tint }]}>
-                      {showAddCategory ? 'Cancel' : '+ Add'}
+                      {showAddCategory ? t('cancel') : `+ ${t('add')}`}
                     </Text>
                   </Pressable>
                 </View>
@@ -203,19 +205,19 @@ export default function BudgetScreen() {
                   <View style={[styles.addCatForm, { backgroundColor: colors.background, borderRadius: 12, padding: 14, marginBottom: 16 }]}>
                     <TextInput
                       style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
-                      placeholder="Category name"
+                      placeholder={t('budget_cat_name')}
                       placeholderTextColor={colors.textSecondary}
                       value={newCategoryName} onChangeText={setNewCategoryName}
                     />
                     <TextInput
                       style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
-                      placeholder={`Amount (${currency})`}
+                      placeholder={`${t('budget_cat_amount')} (${currency})`}
                       placeholderTextColor={colors.textSecondary}
                       value={newCategoryAmount} onChangeText={setNewCategoryAmount}
                       keyboardType="decimal-pad"
                     />
                     <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={addCategory}>
-                      <Text style={styles.primaryBtnText}>Add category</Text>
+                      <Text style={styles.primaryBtnText}>{t('budget_add_cat')}</Text>
                     </Pressable>
                   </View>
                 )}
@@ -257,7 +259,7 @@ export default function BudgetScreen() {
               {/* AI Insights */}
               <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.sectionHeader}>
-                  <Text style={[styles.sectionTitle, { color: colors.text }]}>🤖 AI Insights</Text>
+                  <Text style={[styles.sectionTitle, { color: colors.text }]}>✨ {t('budget_insight')}</Text>
                 </View>
                 {loadingInsight ? (
                   <ActivityIndicator color={colors.tint} style={{ marginVertical: 16 }} />
