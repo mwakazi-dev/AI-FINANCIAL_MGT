@@ -77,10 +77,11 @@ export default function TabLayout() {
       <Tabs.Screen
         name="chat"
         options={{
-          title: 'AI Agent',
+          title: 'Akili',
+          headerShown: false,
           tabBarIcon: ({ color }) => (
             <SymbolView
-              name={{ ios: 'bubble.left.and.bubble.right.fill', android: 'chat', web: 'chat' }}
+              name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
               tintColor={color}
               size={24}
             />

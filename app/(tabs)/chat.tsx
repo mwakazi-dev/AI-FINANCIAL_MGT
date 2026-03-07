@@ -1,16 +1,15 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+/**
+ * Akili — AI finance assistant (Swahili: "intelligence / wisdom")
+ */
+import React, {
+  useCallback, useEffect, useRef, useState,
+} from 'react';
 import { useRouter } from 'expo-router';
 import {
-  StyleSheet,
-  ScrollView,
-  TextInput,
-  Pressable,
-  KeyboardAvoidingView,
-  Platform,
-  ActivityIndicator,
-  Alert,
+  StyleSheet, ScrollView, TextInput, Pressable,
+  KeyboardAvoidingView, Platform, ActivityIndicator,
+  Animated, View, Text, SafeAreaView,
 } from 'react-native';
-import { View, Text } from '@/components/Themed';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
@@ -19,19 +18,64 @@ import { sendChatMessage } from '@/lib/ai';
 import { parseAddWidgetIntent, createWidget, getWidgetTitle } from '@/lib/dashboard';
 import { buildFinancialContext, handleLocalQuery } from '@/lib/userContext';
 import {
-  isBudgetCreationIntent,
-  generateBudgetPlan,
-  saveBudgetToSupabase,
-  type PendingBudget,
+  isBudgetCreationIntent, generateBudgetPlan,
+  saveBudgetToSupabase, type PendingBudget,
 } from '@/lib/budgetAgent';
 import type { ChatMessage as ChatMessageType, ChatSession } from '@/types/database';
 
+const AGENT_NAME = 'Akili';
+const AGENT_TAGLINE = 'Msaidizi wa Fedha'; // "Financial Assistant" in Swahili
+const AGENT_COLOR = '#0D9488';
+
 const SUGGESTIONS = [
-  "What's my balance?",
-  'Create a budget for me',
-  'Give me investment advice',
-  'Add income vs expenses widget',
+  { icon: '💳', text: "What's my balance?" },
+  { icon: '📊', text: 'Create a budget for me' },
+  { icon: '📈', text: 'Investment advice' },
+  { icon: '🏠', text: 'Help me plan for rent' },
 ];
+
+/** Three bouncing dots typing indicator */
+function TypingDots({ color }: { color: string }) {
+  const dots = [useRef(new Animated.Value(0)).current, useRef(new Animated.Value(0)).current, useRef(new Animated.Value(0)).current];
+  useEffect(() => {
+    const anims = dots.map((dot, i) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay(i * 150),
+          Animated.timing(dot, { toValue: -6, duration: 300, useNativeDriver: true }),
+          Animated.timing(dot, { toValue: 0, duration: 300, useNativeDriver: true }),
+          Animated.delay(600),
+        ])
+      )
+    );
+    anims.forEach((a) => a.start());
+    return () => anims.forEach((a) => a.stop());
+  }, []);
+  return (
+    <View style={dotStyles.row}>
+      {dots.map((dot, i) => (
+        <Animated.View key={i} style={[dotStyles.dot, { backgroundColor: color, transform: [{ translateY: dot }] }]} />
+      ))}
+    </View>
+  );
+}
+const dotStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 4, paddingVertical: 6 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+});
+
+/** Akili's circular avatar */
+function AkiliBubble({ size = 32 }: { size?: number }) {
+  return (
+    <View style={{
+      width: size, height: size, borderRadius: size / 2,
+      backgroundColor: AGENT_COLOR,
+      alignItems: 'center', justifyContent: 'center',
+    }}>
+      <Text style={{ color: '#fff', fontSize: size * 0.45, fontWeight: '800' }}>A</Text>
+    </View>
+  );
+}
 
 export default function ChatScreen() {
   const colorScheme = useColorScheme();
@@ -39,6 +83,7 @@ export default function ChatScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const canPersist = !!user?.id;
+
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageType[]>([]);
@@ -51,20 +96,14 @@ export default function ChatScreen() {
 
   const loadSessions = useCallback(async () => {
     if (!canPersist) { setSessions([]); return; }
-    const { data } = await supabase
-      .from('chat_sessions')
-      .select('*')
-      .eq('user_id', user!.id)
-      .order('updated_at', { ascending: false });
+    const { data } = await supabase.from('chat_sessions').select('*')
+      .eq('user_id', user!.id).order('updated_at', { ascending: false });
     setSessions(data ?? []);
   }, [canPersist, user?.id]);
 
   const loadMessages = useCallback(async (sessionId: string) => {
-    const { data } = await supabase
-      .from('chat_messages')
-      .select('*')
-      .eq('session_id', sessionId)
-      .order('created_at', { ascending: true });
+    const { data } = await supabase.from('chat_messages').select('*')
+      .eq('session_id', sessionId).order('created_at', { ascending: true });
     setMessages(data ?? []);
   }, []);
 
@@ -75,31 +114,22 @@ export default function ChatScreen() {
   }, [currentSessionId, loadMessages]);
 
   const startNewSession = async () => {
-    setPendingBudget(null);
-    if (!canPersist || !user?.id) {
-      setCurrentSessionId('local');
-      setMessages([]);
-      return;
-    }
+    setPendingBudget(null); setBudgetSaved(false);
+    if (!canPersist || !user?.id) { setCurrentSessionId('local'); setMessages([]); return; }
     const { data, error } = await (supabase.from('chat_sessions') as any)
-      .insert({ user_id: user.id, title: 'New chat' })
-      .select('id')
-      .single();
+      .insert({ user_id: user.id, title: 'New chat' }).select('id').single();
     if (error) return;
     setCurrentSessionId((data as { id: string } | null)?.id ?? null);
-    setMessages([]);
-    loadSessions();
+    setMessages([]); loadSessions();
   };
 
-  const appendMessage = (msg: ChatMessageType) =>
-    setMessages((prev) => [...prev, msg]);
+  const appendMessage = (msg: ChatMessageType) => setMessages((prev) => [...prev, msg]);
 
   const persistMessage = async (sessionId: string, role: string, content: string) => {
     if (!canPersist) return;
     await (supabase.from('chat_messages') as any).insert({ session_id: sessionId, role, content });
     await (supabase.from('chat_sessions') as any)
-      .update({ updated_at: new Date().toISOString() })
-      .eq('id', sessionId);
+      .update({ updated_at: new Date().toISOString() }).eq('id', sessionId);
   };
 
   const sendMessage = async () => {
@@ -109,21 +139,14 @@ export default function ChatScreen() {
     let sessionId = currentSessionId;
     if (!sessionId && canPersist && user?.id) {
       const { data } = await (supabase.from('chat_sessions') as any)
-        .insert({ user_id: user.id, title: text.slice(0, 40) })
-        .select('id')
-        .single();
+        .insert({ user_id: user.id, title: text.slice(0, 40) }).select('id').single();
       const newId = (data as { id: string } | null)?.id;
       if (newId) { sessionId = newId; setCurrentSessionId(newId); loadSessions(); }
     }
-    if (!sessionId && !canPersist) {
-      sessionId = 'local';
-      setCurrentSessionId('local');
-    }
+    if (!sessionId && !canPersist) { sessionId = 'local'; setCurrentSessionId('local'); }
     if (!sessionId) return;
 
-    setInput('');
-    setPendingBudget(null);
-
+    setInput(''); setPendingBudget(null); setBudgetSaved(false);
     const userMsg: ChatMessageType = {
       id: '', session_id: sessionId, role: 'user',
       content: text, metadata: null, created_at: new Date().toISOString(),
@@ -133,53 +156,46 @@ export default function ChatScreen() {
     if (canPersist) await persistMessage(sessionId, 'user', text);
 
     const history = [...messages, userMsg].map((m) => ({
-      role: m.role as 'user' | 'assistant',
-      content: m.content,
+      role: m.role as 'user' | 'assistant', content: m.content,
     }));
 
     try {
       let reply: string;
-
-      // --- Widget creation intent ---
       const widgetIntent = canPersist && user?.id ? parseAddWidgetIntent(text) : null;
+
       if (widgetIntent && canPersist) {
         const created = await createWidget(user!.id, widgetIntent.kind, widgetIntent.config);
-        const title = getWidgetTitle(widgetIntent.kind);
         reply = created
-          ? `I've added "${title}" to your dashboard. Check your Home screen to see it.`
-          : `I couldn't add the widget (you may already have it). Check your Home screen.`;
+          ? `Nimefanya kazi! ✨ I've added "${getWidgetTitle(widgetIntent.kind)}" to your dashboard.`
+          : `Samahani — that widget already exists on your dashboard.`;
 
-      // --- Budget creation intent ---
       } else if (canPersist && user?.id && isBudgetCreationIntent(text)) {
-        reply = "I'm building your budget plan — one moment…";
-        const assistantTyping: ChatMessageType = {
-          id: 'typing', session_id: sessionId, role: 'assistant',
-          content: reply, metadata: null, created_at: new Date().toISOString(),
+        setLoading(false);
+        const thinkingMsg: ChatMessageType = {
+          id: 'thinking', session_id: sessionId, role: 'assistant',
+          content: '__typing__', metadata: null, created_at: new Date().toISOString(),
         };
-        appendMessage(assistantTyping);
+        appendMessage(thinkingMsg);
+        setLoading(true);
 
         let ctx;
         try { ctx = await buildFinancialContext(user.id); } catch { /* ignore */ }
         const plan = await generateBudgetPlan(history, ctx?.data ?? {
-          accounts: [], budgets: [], transactions: [], profile: null,
-          totalBalance: 0, currency: 'USD',
+          accounts: [], budgets: [], transactions: [], profile: null, totalBalance: 0, currency: 'USD',
         });
-
-        // Remove typing placeholder
-        setMessages((prev) => prev.filter((m) => m.id !== 'typing'));
+        setMessages((prev) => prev.filter((m) => m.id !== 'thinking'));
 
         if (plan) {
           const currency = ctx?.data.currency ?? 'USD';
           const catLines = plan.budget.categories
             .map((c) => `• ${c.icon ?? ''} ${c.name}: ${currency} ${Number(c.planned_amount).toLocaleString()}`)
             .join('\n');
-          reply = `Here's your **${plan.budget.name}**:\n\nTotal: ${currency} ${Number(plan.budget.total_amount).toLocaleString()}\n\n${catLines}\n\nShall I save this budget to your app?`;
+          reply = `Hapa ni bajeti yako! 📋\n\n**${plan.budget.name}**\nTotal: ${currency} ${Number(plan.budget.total_amount).toLocaleString()}\n\n${catLines}\n\nSave this budget to your app?`;
           setPendingBudget(plan);
         } else {
-          reply = "I couldn't generate a budget plan. Please set your monthly income in Settings and try again.";
+          reply = "Samahani — I couldn't build a plan. Set your monthly income in Settings and try again.";
         }
 
-      // --- General conversation with financial context ---
       } else {
         let localAnswer: string | null = null;
         let systemPrompt: string | undefined;
@@ -202,36 +218,30 @@ export default function ChatScreen() {
     } catch {
       appendMessage({
         id: '', session_id: sessionId, role: 'assistant',
-        content: "Sorry, I couldn't process that. Please try again.",
+        content: "Samahani — something went wrong. Please try again.",
         metadata: null, created_at: new Date().toISOString(),
       });
-    } finally {
-      setLoading(false);
-    }
+    } finally { setLoading(false); }
   };
 
   const confirmSaveBudget = async () => {
     if (!pendingBudget || !user?.id) return;
     setSavingBudget(true);
     const result = await saveBudgetToSupabase(user.id, pendingBudget.budget);
-    setSavingBudget(false);
-    setPendingBudget(null);
-
+    setSavingBudget(false); setPendingBudget(null);
     if (result.success) {
       setBudgetSaved(true);
-      const confirmMsg: ChatMessageType = {
+      const msg: ChatMessageType = {
         id: '', session_id: currentSessionId ?? 'local', role: 'assistant',
-        content: `✅ **${pendingBudget.budget.name}** has been saved with ${pendingBudget.budget.categories.length} categories!`,
+        content: `✅ **${pendingBudget.budget.name}** saved with ${pendingBudget.budget.categories.length} categories. Nzuri sana! (Well done!)`,
         metadata: null, created_at: new Date().toISOString(),
       };
-      appendMessage(confirmMsg);
-      if (canPersist && currentSessionId) {
-        await persistMessage(currentSessionId, 'assistant', confirmMsg.content);
-      }
+      appendMessage(msg);
+      if (canPersist && currentSessionId) await persistMessage(currentSessionId, 'assistant', msg.content);
     } else {
       appendMessage({
         id: '', session_id: currentSessionId ?? 'local', role: 'assistant',
-        content: `❌ Couldn't save the budget: ${result.error}. Please try again.`,
+        content: `❌ Couldn't save: ${result.error}`,
         metadata: null, created_at: new Date().toISOString(),
       });
     }
@@ -241,226 +251,294 @@ export default function ChatScreen() {
     setPendingBudget(null);
     appendMessage({
       id: '', session_id: currentSessionId ?? 'local', role: 'assistant',
-      content: "No problem — the budget plan was discarded. Let me know if you'd like a different one.",
+      content: "Sawa — budget discarded. Let me know if you'd like a different one.",
       metadata: null, created_at: new Date().toISOString(),
     });
   };
 
-  const showSuggestions = !currentSessionId || messages.length === 0;
+  const hasSession = !!currentSessionId;
+  const isIdle = !hasSession || messages.length === 0;
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.container, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={90}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={0}>
 
-      {sessions.length > 0 && (
-        <ScrollView
-          horizontal
-          style={[styles.sessionStrip, { borderBottomColor: colors.border }]}
-          contentContainerStyle={styles.sessionStripContent}
-          showsHorizontalScrollIndicator={false}>
-          <Pressable style={[styles.sessionChip, { backgroundColor: colors.tint }]} onPress={startNewSession}>
-            <Text style={styles.sessionChipText}>+ New</Text>
+        {/* ── Header ── */}
+        <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.border }]}>
+          <View style={styles.headerLeft}>
+            <AkiliBubble size={40} />
+            <View>
+              <Text style={[styles.headerName, { color: colors.text }]}>{AGENT_NAME}</Text>
+              <View style={styles.headerStatus}>
+                <View style={[styles.statusDot, { backgroundColor: colors.positive }]} />
+                <Text style={[styles.headerTagline, { color: colors.textSecondary }]}>{AGENT_TAGLINE}</Text>
+              </View>
+            </View>
+          </View>
+          <Pressable style={[styles.newChatIconBtn, { backgroundColor: colors.tintMuted }]}
+            onPress={startNewSession}>
+            <Text style={[styles.newChatIconText, { color: colors.tint }]}>✎</Text>
           </Pressable>
-          {sessions.map((s) => (
-            <Pressable
-              key={s.id}
-              style={[styles.sessionChip, {
-                backgroundColor: currentSessionId === s.id ? colors.tint + '30' : colors.card,
-                borderColor: colors.border,
-              }]}
-              onPress={() => setCurrentSessionId(s.id)}>
-              <Text style={[styles.sessionChipText, {
-                color: currentSessionId === s.id ? colors.text : colors.textSecondary,
-              }]} numberOfLines={1}>
-                {s.title || 'Chat'}
+        </View>
+
+        {/* ── Session history strip ── */}
+        {sessions.length > 0 && (
+          <ScrollView horizontal style={[styles.sessionStrip, { borderBottomColor: colors.border }]}
+            contentContainerStyle={styles.sessionStripContent} showsHorizontalScrollIndicator={false}>
+            {sessions.map((s) => {
+              const sel = currentSessionId === s.id;
+              return (
+                <Pressable key={s.id}
+                  style={[styles.sessionChip, {
+                    backgroundColor: sel ? colors.tint : colors.card,
+                    borderColor: sel ? colors.tint : colors.border,
+                  }]}
+                  onPress={() => setCurrentSessionId(s.id)}>
+                  <Text style={[styles.sessionChipText, { color: sel ? '#fff' : colors.textSecondary }]}
+                    numberOfLines={1}>
+                    {s.title || 'Chat'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
+
+        {/* ── Messages ── */}
+        <ScrollView ref={scrollRef} style={styles.messages}
+          contentContainerStyle={[styles.messagesContent, isIdle && styles.messagesContentCenter]}
+          onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+          keyboardShouldPersistTaps="handled">
+
+          {/* Empty / welcome state */}
+          {isIdle && (
+            <View style={styles.welcomeWrap}>
+              <AkiliBubble size={72} />
+              <Text style={[styles.welcomeName, { color: colors.text }]}>{AGENT_NAME}</Text>
+              <Text style={[styles.welcomeTagline, { color: colors.textSecondary }]}>{AGENT_TAGLINE}</Text>
+              <Text style={[styles.welcomeDesc, { color: colors.textSecondary }]}>
+                Habari! I'm your AI finance assistant. Ask me about your{'\n'}budget, accounts, investments, or anything money.
+              </Text>
+              {!hasSession && (
+                <Pressable style={[styles.startBtn, { backgroundColor: colors.tint }]}
+                  onPress={startNewSession}>
+                  <Text style={styles.startBtnText}>Anza mazungumzo →</Text>
+                </Pressable>
+              )}
+              {hasSession && (
+                <View style={styles.suggestionsWrap}>
+                  {SUGGESTIONS.map((s, i) => (
+                    <Pressable key={i}
+                      style={[styles.suggestionChip, { backgroundColor: colors.card, borderColor: colors.border }]}
+                      onPress={() => setInput(s.text)}>
+                      <Text style={styles.suggestionIcon}>{s.icon}</Text>
+                      <Text style={[styles.suggestionText, { color: colors.text }]}>{s.text}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* Chat messages */}
+          {messages.map((m, idx) => {
+            const isUser = m.role === 'user';
+            const isTyping = m.content === '__typing__';
+            const showAvatar = !isUser && (idx === 0 || messages[idx - 1]?.role === 'user');
+
+            return (
+              <View key={m.id || m.created_at + idx}
+                style={[styles.msgRow, isUser && styles.msgRowUser]}>
+                {!isUser && (
+                  <View style={styles.avatarCol}>
+                    {showAvatar ? <AkiliBubble size={28} /> : <View style={{ width: 28 }} />}
+                  </View>
+                )}
+                <View style={[
+                  styles.bubble,
+                  isUser
+                    ? [styles.bubbleUser, { backgroundColor: colors.tint }]
+                    : [styles.bubbleAkili, { backgroundColor: colors.card, borderColor: colors.border }],
+                ]}>
+                  {isTyping
+                    ? <TypingDots color={colors.tint} />
+                    : <Text style={[styles.bubbleText, { color: isUser ? '#fff' : colors.text }]}>
+                        {m.content}
+                      </Text>
+                  }
+                </View>
+              </View>
+            );
+          })}
+
+          {/* Akili thinking */}
+          {loading && messages[messages.length - 1]?.content !== '__typing__' && (
+            <View style={styles.msgRow}>
+              <View style={styles.avatarCol}><AkiliBubble size={28} /></View>
+              <View style={[styles.bubble, styles.bubbleAkili, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <TypingDots color={colors.tint} />
+              </View>
+            </View>
+          )}
+
+          {/* Budget approval card */}
+          {pendingBudget && !loading && (
+            <View style={[styles.budgetCard, { backgroundColor: colors.card, borderColor: colors.tint }]}>
+              <View style={styles.budgetCardHeader}>
+                <Text style={styles.budgetCardEmoji}>📋</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.budgetCardTitle, { color: colors.text }]}>
+                    {pendingBudget.budget.name}
+                  </Text>
+                  <Text style={[styles.budgetCardSub, { color: colors.textSecondary }]}>
+                    {pendingBudget.budget.categories.length} categories · {pendingBudget.budget.period}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.budgetCardActions}>
+                <Pressable style={[styles.budgetSaveBtn, { backgroundColor: colors.tint }]}
+                  onPress={confirmSaveBudget} disabled={savingBudget}>
+                  {savingBudget
+                    ? <ActivityIndicator color="#fff" size="small" />
+                    : <Text style={styles.budgetSaveBtnText}>✓ Hifadhi bajeti</Text>}
+                </Pressable>
+                <Pressable style={[styles.budgetDiscardBtn, { borderColor: colors.border }]}
+                  onPress={dismissBudget} disabled={savingBudget}>
+                  <Text style={[styles.budgetDiscardText, { color: colors.textSecondary }]}>✕ Discard</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+
+          {/* Go to Budget after save */}
+          {budgetSaved && !pendingBudget && (
+            <Pressable style={[styles.viewBudgetBtn, { backgroundColor: colors.tintMuted, borderColor: colors.tint }]}
+              onPress={() => { setBudgetSaved(false); router.push('/(tabs)/budget'); }}>
+              <Text style={[styles.viewBudgetText, { color: colors.tint }]}>
+                Angalia bajeti → View Budget Tab
               </Text>
             </Pressable>
-          ))}
+          )}
         </ScrollView>
-      )}
 
-      <ScrollView
-        ref={scrollRef}
-        style={styles.messagesScroll}
-        contentContainerStyle={styles.messagesContent}
-        onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
-        keyboardShouldPersistTaps="handled">
-
-        {!currentSessionId && sessions.length === 0 && (
-          <View style={styles.welcome}>
-            <Text style={[styles.welcomeTitle, { color: colors.text }]}>AI Finance Agent</Text>
-            <Text style={[styles.welcomeSub, { color: colors.textSecondary }]}>
-              Ask for budgeting help, investment ideas, or dashboard widgets.
-            </Text>
-            <Pressable style={[styles.newChatBtn, { backgroundColor: colors.tint }]} onPress={startNewSession}>
-              <Text style={styles.newChatBtnText}>Start chat</Text>
-            </Pressable>
-          </View>
-        )}
-
-        {showSuggestions && currentSessionId && (
-          <View style={styles.suggestions}>
-            {SUGGESTIONS.map((s, i) => (
-              <Pressable
-                key={i}
-                style={[styles.suggestionChip, { backgroundColor: colors.card, borderColor: colors.border }]}
-                onPress={() => setInput(s)}>
-                <Text style={[styles.suggestionText, { color: colors.tint }]}>{s}</Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
-
-        {messages.map((m) => (
-          <View key={m.id || m.created_at}
-            style={[styles.bubbleWrap, m.role === 'user' ? styles.bubbleWrapUser : null]}>
-            <View style={[styles.bubble,
-              m.role === 'user'
-                ? { backgroundColor: colors.tint }
-                : { backgroundColor: colors.card, borderColor: colors.border },
-            ]}>
-              <Text style={[styles.bubbleText, { color: m.role === 'user' ? '#fff' : colors.text }]}>
-                {m.content}
-              </Text>
-            </View>
-          </View>
-        ))}
-
-        {loading && (
-          <View style={styles.bubbleWrap}>
-            <View style={[styles.bubble, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <ActivityIndicator color={colors.tint} size="small" />
-            </View>
-          </View>
-        )}
-
-        {/* Budget approval card */}
-        {pendingBudget && !loading && (
-          <View style={[styles.budgetCard, { backgroundColor: colors.card, borderColor: colors.tint }]}>
-            <Text style={[styles.budgetCardTitle, { color: colors.text }]}>
-              💾 Save this budget?
-            </Text>
-            <Text style={[styles.budgetCardSub, { color: colors.textSecondary }]}>
-              {pendingBudget.budget.name} · {pendingBudget.budget.categories.length} categories
-            </Text>
-            <View style={styles.budgetCardActions}>
-              <Pressable
-                style={[styles.budgetConfirmBtn, { backgroundColor: colors.tint }]}
-                onPress={confirmSaveBudget}
-                disabled={savingBudget}>
-                {savingBudget
-                  ? <ActivityIndicator color="#fff" size="small" />
-                  : <Text style={styles.budgetConfirmText}>✓ Yes, save it</Text>}
-              </Pressable>
-              <Pressable
-                style={[styles.budgetDismissBtn, { borderColor: colors.border }]}
-                onPress={dismissBudget}
-                disabled={savingBudget}>
-                <Text style={[styles.budgetDismissText, { color: colors.textSecondary }]}>✕ Discard</Text>
-              </Pressable>
-            </View>
-          </View>
-        )}
-
-        {/* Go to Budget tab button after successful save */}
-        {budgetSaved && !pendingBudget && (
+        {/* ── Input bar ── */}
+        <View style={[styles.inputBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
+          <TextInput
+            style={[styles.input, { color: colors.text, backgroundColor: colors.card, borderColor: colors.border }]}
+            placeholder="Uliza Akili kitu chochote…"
+            placeholderTextColor={colors.textSecondary}
+            value={input} onChangeText={setInput}
+            onSubmitEditing={sendMessage}
+            editable={!loading} multiline maxLength={2000}
+          />
           <Pressable
-            style={[styles.goToBudgetBtn, { backgroundColor: colors.tint }]}
-            onPress={() => {
-              setBudgetSaved(false);
-              router.push('/(tabs)/budget');
-            }}>
-            <Text style={styles.goToBudgetText}>View Budget Tab →</Text>
+            style={[styles.sendBtn, {
+              backgroundColor: (!input.trim() || loading) ? colors.border : colors.tint,
+            }]}
+            onPress={sendMessage} disabled={!input.trim() || loading}>
+            {loading
+              ? <ActivityIndicator color="#fff" size="small" />
+              : <Text style={styles.sendBtnText}>↑</Text>}
           </Pressable>
-        )}
-      </ScrollView>
-
-      <View style={[styles.inputWrap, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
-        <TextInput
-          style={[styles.input, { color: colors.text, backgroundColor: colors.card, borderColor: colors.border }]}
-          placeholder="Ask budget, invest, or dashboard..."
-          placeholderTextColor={colors.textSecondary}
-          value={input}
-          onChangeText={setInput}
-          onSubmitEditing={sendMessage}
-          editable={!loading}
-          multiline
-          maxLength={2000}
-        />
-        <Pressable
-          style={[styles.sendBtn, { backgroundColor: (!input.trim() || loading) ? colors.border : colors.tint }]}
-          onPress={sendMessage}
-          disabled={!input.trim() || loading}>
-          <Text style={styles.sendBtnText}>Send</Text>
-        </Pressable>
-      </View>
-    </KeyboardAvoidingView>
+        </View>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  sessionStrip: { borderBottomWidth: 1, maxHeight: 48 },
+  safe: { flex: 1 },
+
+  // Header
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  headerName: { fontSize: 18, fontWeight: '800' },
+  headerStatus: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
+  statusDot: { width: 7, height: 7, borderRadius: 4 },
+  headerTagline: { fontSize: 12 },
+  newChatIconBtn: {
+    width: 36, height: 36, borderRadius: 18,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  newChatIconText: { fontSize: 18 },
+
+  // Session strip
+  sessionStrip: { maxHeight: 46, borderBottomWidth: StyleSheet.hairlineWidth },
   sessionStripContent: { paddingHorizontal: 12, paddingVertical: 8, gap: 8, alignItems: 'center' },
-  sessionChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
-  sessionChipText: { fontSize: 14, fontWeight: '500', color: '#fff' },
-  messagesScroll: { flex: 1 },
+  sessionChip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, borderWidth: 1 },
+  sessionChipText: { fontSize: 13, fontWeight: '600' },
+
+  // Messages area
+  messages: { flex: 1 },
   messagesContent: { padding: 16, paddingBottom: 24 },
-  welcome: { alignItems: 'center', paddingVertical: 40 },
-  welcomeTitle: { fontSize: 22, fontWeight: '700', marginBottom: 8 },
-  welcomeSub: { fontSize: 15, textAlign: 'center', marginBottom: 24, paddingHorizontal: 20 },
-  newChatBtn: { paddingVertical: 14, paddingHorizontal: 28, borderRadius: 12 },
-  newChatBtnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  suggestions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
-  suggestionChip: { paddingVertical: 10, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1 },
-  suggestionText: { fontSize: 14 },
-  bubbleWrap: { marginBottom: 12, alignItems: 'flex-start' },
-  bubbleWrapUser: { alignItems: 'flex-end' },
-  bubble: { maxWidth: '85%', padding: 14, borderRadius: 18, borderWidth: 1 },
-  bubbleText: { fontSize: 15, lineHeight: 22 },
+  messagesContentCenter: { flexGrow: 1, justifyContent: 'center' },
 
-  // Budget approval card
+  // Welcome / idle state
+  welcomeWrap: { alignItems: 'center', paddingHorizontal: 24, gap: 10 },
+  welcomeName: { fontSize: 28, fontWeight: '800', marginTop: 12 },
+  welcomeTagline: { fontSize: 14, fontWeight: '500', fontStyle: 'italic' },
+  welcomeDesc: { fontSize: 14, textAlign: 'center', lineHeight: 22, marginTop: 4 },
+  startBtn: {
+    marginTop: 12, paddingVertical: 14, paddingHorizontal: 28, borderRadius: 24,
+  },
+  startBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  suggestionsWrap: { width: '100%', gap: 8, marginTop: 12 },
+  suggestionChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    borderRadius: 16, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 12,
+  },
+  suggestionIcon: { fontSize: 20 },
+  suggestionText: { fontSize: 14, fontWeight: '500', flex: 1 },
+
+  // Message bubbles
+  msgRow: { flexDirection: 'row', alignItems: 'flex-end', marginBottom: 8, gap: 8 },
+  msgRowUser: { flexDirection: 'row-reverse' },
+  avatarCol: { width: 28, alignItems: 'center' },
+  bubble: { maxWidth: '78%', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18 },
+  bubbleUser: { borderBottomRightRadius: 4, borderWidth: 0 },
+  bubbleAkili: { borderBottomLeftRadius: 4, borderWidth: 1 },
+  bubbleText: { fontSize: 15, lineHeight: 23 },
+
+  // Budget card
   budgetCard: {
-    marginTop: 8,
-    marginBottom: 16,
-    borderRadius: 16,
-    borderWidth: 2,
-    padding: 18,
+    marginVertical: 8, borderRadius: 20, borderWidth: 2,
+    padding: 16, gap: 14,
   },
-  budgetCardTitle: { fontSize: 17, fontWeight: '700', marginBottom: 4 },
-  budgetCardSub: { fontSize: 14, marginBottom: 16 },
+  budgetCardHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  budgetCardEmoji: { fontSize: 28 },
+  budgetCardTitle: { fontSize: 16, fontWeight: '700' },
+  budgetCardSub: { fontSize: 13, marginTop: 2 },
   budgetCardActions: { flexDirection: 'row', gap: 10 },
-  budgetConfirmBtn: {
-    flex: 1,
-    paddingVertical: 13,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  budgetConfirmText: { color: '#fff', fontWeight: '600', fontSize: 15 },
-  budgetDismissBtn: {
-    flex: 1,
-    paddingVertical: 13,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  budgetDismissText: { fontWeight: '600', fontSize: 15 },
+  budgetSaveBtn: { flex: 1, paddingVertical: 13, borderRadius: 14, alignItems: 'center' },
+  budgetSaveBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  budgetDiscardBtn: { flex: 1, paddingVertical: 13, borderRadius: 14, borderWidth: 1, alignItems: 'center' },
+  budgetDiscardText: { fontWeight: '700', fontSize: 14 },
 
-  goToBudgetBtn: {
-    marginHorizontal: 4,
-    marginBottom: 12,
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: 'center',
+  // View budget
+  viewBudgetBtn: {
+    marginVertical: 8, borderRadius: 14, borderWidth: 1.5,
+    paddingVertical: 13, alignItems: 'center',
   },
-  goToBudgetText: { color: '#fff', fontWeight: '700', fontSize: 15 },
-  inputWrap: { flexDirection: 'row', alignItems: 'flex-end', padding: 12, borderTopWidth: 1, gap: 10 },
+  viewBudgetText: { fontWeight: '700', fontSize: 14 },
+
+  // Input bar
+  inputBar: {
+    flexDirection: 'row', alignItems: 'flex-end',
+    paddingHorizontal: 12, paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth, gap: 10,
+  },
   input: {
-    flex: 1, borderWidth: 1, borderRadius: 22,
-    paddingHorizontal: 18, paddingVertical: 12, fontSize: 16, maxHeight: 100,
+    flex: 1, borderWidth: 1, borderRadius: 24,
+    paddingHorizontal: 18, paddingVertical: 12,
+    fontSize: 15, maxHeight: 120, lineHeight: 22,
   },
-  sendBtn: { paddingVertical: 12, paddingHorizontal: 20, borderRadius: 22, justifyContent: 'center' },
-  sendBtnText: { color: '#fff', fontWeight: '600', fontSize: 15 },
+  sendBtn: {
+    width: 46, height: 46, borderRadius: 23,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  sendBtnText: { color: '#fff', fontSize: 22, fontWeight: '800', lineHeight: 26 },
 });
