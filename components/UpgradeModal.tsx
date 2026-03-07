@@ -4,12 +4,11 @@ import * as WebBrowser from 'expo-web-browser';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { createCheckoutSession, createPortalSession } from '@/lib/subscriptionCheckout';
+import { createCheckoutSession, createPortalSession, PlanInterval } from '@/lib/subscriptionCheckout';
 
 interface UpgradeModalProps {
   visible: boolean;
   onClose: () => void;
-  /** Optional: e.g. "accounts" to show contextual message */
   limitKey?: string;
 }
 
@@ -18,6 +17,7 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
   const colors = Colors[colorScheme];
   const { t } = useLanguage();
   const [loading, setLoading] = useState<'subscribe' | 'restore' | null>(null);
+  const [selectedPlan, setSelectedPlan] = useState<PlanInterval>('monthly');
 
   const benefits = [
     t('premium_benefit_1'),
@@ -42,7 +42,7 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
   const handleSubscribe = async () => {
     setLoading('subscribe');
     try {
-      const result = await createCheckoutSession();
+      const result = await createCheckoutSession(selectedPlan);
       setLoading(null);
       if (result.error) {
         Alert.alert(t('error'), result.error);
@@ -96,9 +96,43 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
                 </View>
               ))}
             </View>
-            <View style={[styles.prices, { backgroundColor: colors.background, borderColor: colors.border }]}>
-              <Text style={[styles.priceMain, { color: colors.text }]}>{t('premium_price_month')}</Text>
-              <Text style={[styles.priceSub, { color: colors.textSecondary }]}>{t('premium_price_year')}</Text>
+
+            {/* Plan selector */}
+            <View style={styles.planSelector}>
+              <Pressable
+                style={[
+                  styles.planOption,
+                  { borderColor: selectedPlan === 'monthly' ? colors.tint : colors.border },
+                  selectedPlan === 'monthly' && { backgroundColor: colors.tint + '12' },
+                ]}
+                onPress={() => setSelectedPlan('monthly')}>
+                <View style={styles.planOptionHeader}>
+                  <View style={[styles.radio, { borderColor: selectedPlan === 'monthly' ? colors.tint : colors.border }]}>
+                    {selectedPlan === 'monthly' && <View style={[styles.radioInner, { backgroundColor: colors.tint }]} />}
+                  </View>
+                  <Text style={[styles.planLabel, { color: colors.text }]}>Monthly</Text>
+                </View>
+                <Text style={[styles.planPrice, { color: colors.text }]}>{t('premium_price_month')}</Text>
+              </Pressable>
+
+              <Pressable
+                style={[
+                  styles.planOption,
+                  { borderColor: selectedPlan === 'yearly' ? colors.tint : colors.border },
+                  selectedPlan === 'yearly' && { backgroundColor: colors.tint + '12' },
+                ]}
+                onPress={() => setSelectedPlan('yearly')}>
+                <View style={styles.planOptionHeader}>
+                  <View style={[styles.radio, { borderColor: selectedPlan === 'yearly' ? colors.tint : colors.border }]}>
+                    {selectedPlan === 'yearly' && <View style={[styles.radioInner, { backgroundColor: colors.tint }]} />}
+                  </View>
+                  <Text style={[styles.planLabel, { color: colors.text }]}>Yearly</Text>
+                  <View style={[styles.saveBadge, { backgroundColor: colors.tint }]}>
+                    <Text style={styles.saveBadgeText}>Save 30%</Text>
+                  </View>
+                </View>
+                <Text style={[styles.planPrice, { color: colors.text }]}>{t('premium_price_year')}</Text>
+              </Pressable>
             </View>
           </ScrollView>
           <View style={styles.actions}>
@@ -149,7 +183,7 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 24, fontWeight: '800' },
   subtitle: { fontSize: 15, fontWeight: '600', marginTop: 4 },
-  scroll: { maxHeight: 280 },
+  scroll: { maxHeight: 340 },
   scrollContent: { padding: 24, paddingTop: 12 },
   limitText: { fontSize: 15, fontWeight: '600', marginBottom: 4 },
   limitDesc: { fontSize: 14, marginBottom: 16 },
@@ -157,15 +191,36 @@ const styles = StyleSheet.create({
   benefitRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   benefitBullet: { fontSize: 16, fontWeight: '700' },
   benefitText: { fontSize: 15, flex: 1 },
-  prices: {
-    marginTop: 16,
-    padding: 16,
+  planSelector: { marginTop: 16, gap: 10 },
+  planOption: {
+    borderWidth: 1.5,
     borderRadius: 14,
-    borderWidth: 1,
-    alignItems: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
   },
-  priceMain: { fontSize: 18, fontWeight: '800' },
-  priceSub: { fontSize: 13, marginTop: 4 },
+  planOptionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 2,
+  },
+  radio: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radioInner: { width: 10, height: 10, borderRadius: 5 },
+  planLabel: { fontSize: 16, fontWeight: '700', flex: 1 },
+  planPrice: { fontSize: 15, fontWeight: '600', marginLeft: 30 },
+  saveBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  saveBadgeText: { color: '#fff', fontSize: 11, fontWeight: '700' },
   actions: { padding: 24, paddingTop: 12, gap: 12 },
   ctaBtn: { borderRadius: 16, paddingVertical: 16, alignItems: 'center' },
   ctaBtnText: { color: '#fff', fontSize: 17, fontWeight: '700' },

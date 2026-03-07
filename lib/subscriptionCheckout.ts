@@ -1,45 +1,53 @@
 /**
  * Start Paystack checkout (subscribe) or subscription manage link (restore / manage).
- * Requires Supabase Edge Functions: create-checkout-session, create-portal-session.
+ * Calls Edge Functions directly with fetch so we always send the auth token and read the real error.
  */
 import { supabase } from '@/lib/supabase';
+
+const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
+const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
+
+export type PlanInterval = 'monthly' | 'yearly';
 
 export interface CheckoutResult {
   url?: string;
   error?: string;
 }
 
-async function getInvokeErrorBody(error: unknown): Promise<string | null> {
-  const err = error as { context?: Response };
-  if (err?.context && typeof (err.context as Response).json === 'function') {
-    try {
-      const body = (await (err.context as Response).json()) as { error?: string };
-      return body?.error ?? null;
-    } catch {
-      return null;
-    }
+async function callEdgeFunction(
+  name: string,
+  accessToken: string,
+  extraBody?: Record<string, unknown>
+): Promise<CheckoutResult> {
+  const url = `${SUPABASE_URL}/functions/v1/${name}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+      apikey: SUPABASE_ANON_KEY,
+    },
+    body: JSON.stringify({ access_token: accessToken, ...extraBody }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+  if (!res.ok) {
+    return { error: body.error || `Request failed (${res.status})` };
   }
-  return null;
+  if (body.error) return { error: body.error };
+  if (!body.url) return { error: 'No URL returned' };
+  return { url: body.url };
 }
 
 /** Get Paystack checkout URL for subscription. Open in browser. */
-export async function createCheckoutSession(): Promise<CheckoutResult> {
+export async function createCheckoutSession(
+  interval: PlanInterval = 'monthly'
+): Promise<CheckoutResult> {
   const { data: sessionData } = await supabase.auth.getSession();
   const token = sessionData.session?.access_token;
   if (!token) {
     return { error: 'Please sign in to subscribe' };
   }
-  const { data, error } = await supabase.functions.invoke<{ url?: string; error?: string }>(
-    'create-checkout-session',
-    { method: 'POST', headers: { Authorization: `Bearer ${token}` } }
-  );
-  if (error) {
-    const bodyError = await getInvokeErrorBody(error);
-    return { error: bodyError || error.message };
-  }
-  if (data?.error) return { error: data.error };
-  if (!data?.url) return { error: 'No checkout URL returned' };
-  return { url: data.url };
+  return callEdgeFunction('create-checkout-session', token, { interval });
 }
 
 /** Get Paystack subscription manage URL (restore / update card). Open in browser. */
@@ -49,15 +57,5 @@ export async function createPortalSession(): Promise<CheckoutResult> {
   if (!token) {
     return { error: 'Please sign in to restore your subscription' };
   }
-  const { data, error } = await supabase.functions.invoke<{ url?: string; error?: string }>(
-    'create-portal-session',
-    { method: 'POST', headers: { Authorization: `Bearer ${token}` } }
-  );
-  if (error) {
-    const bodyError = await getInvokeErrorBody(error);
-    return { error: bodyError || error.message };
-  }
-  if (data?.error) return { error: data.error };
-  if (!data?.url) return { error: 'No portal URL returned' };
-  return { url: data.url };
+  return callEdgeFunction('create-portal-session', token);
 }

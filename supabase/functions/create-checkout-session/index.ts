@@ -10,18 +10,29 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   try {
+    const body = await req.json().catch(() => ({})) as {
+      access_token?: string;
+      interval?: 'monthly' | 'yearly';
+    };
+
+    let token: string | null = null;
     const authHeader = req.headers.get('Authorization');
-    if (!authHeader?.startsWith('Bearer ')) {
+    if (authHeader?.startsWith('Bearer ')) {
+      token = authHeader.slice(7);
+    } else {
+      token = body.access_token ?? null;
+    }
+    if (!token) {
       return new Response(JSON.stringify({ error: 'Missing authorization' }), {
         status: 401,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
-    const token = authHeader.slice(7);
+
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: authHeader } },
+      global: { headers: { Authorization: `Bearer ${token}` } },
     });
     const { data: { user }, error: authError } = await supabase.auth.getUser(token);
     if (authError || !user?.email) {
@@ -32,9 +43,14 @@ Deno.serve(async (req) => {
     }
 
     const secretKey = Deno.env.get('PAYSTACK_SECRET_KEY');
-    const planCode = Deno.env.get('PAYSTACK_PLAN_CODE_MONTHLY');
+    const monthlyCode = Deno.env.get('PAYSTACK_PLAN_CODE_MONTHLY');
+    const yearlyCode = Deno.env.get('PAYSTACK_PLAN_CODE_YEARLY');
+
+    const interval = body.interval ?? 'monthly';
+    const planCode = interval === 'yearly' ? yearlyCode : monthlyCode;
+
     if (!secretKey || !planCode) {
-      return new Response(JSON.stringify({ error: 'Paystack not configured' }), {
+      return new Response(JSON.stringify({ error: `Paystack not configured (missing ${interval} plan)` }), {
         status: 500,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -48,6 +64,7 @@ Deno.serve(async (req) => {
       },
       body: JSON.stringify({
         email: user.email,
+        amount: 100,
         plan: planCode,
         metadata: { user_id: user.id },
       }),
