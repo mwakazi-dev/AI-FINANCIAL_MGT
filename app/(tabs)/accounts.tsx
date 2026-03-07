@@ -1,15 +1,8 @@
 import React, { useCallback, useState } from 'react';
 import {
-  StyleSheet,
-  ScrollView,
-  View,
-  Text,
-  Pressable,
-  TextInput,
-  Alert,
-  ActivityIndicator,
+  StyleSheet, ScrollView, View, Text, Pressable,
+  TextInput, Alert, ActivityIndicator, Modal, SafeAreaView,
 } from 'react-native';
-import { SymbolView } from 'expo-symbols';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
@@ -17,13 +10,15 @@ import { supabase, ensureSession } from '@/lib/supabase';
 import type { BankAccount } from '@/types/database';
 import { useFocusEffect } from 'expo-router';
 
-const ACCOUNT_TYPES: { value: BankAccount['account_type']; label: string }[] = [
-  { value: 'checking', label: 'Checking' },
-  { value: 'savings', label: 'Savings' },
-  { value: 'credit', label: 'Credit' },
-  { value: 'investment', label: 'Investment' },
-  { value: 'other', label: 'Other' },
+const ACCOUNT_TYPES: { value: BankAccount['account_type']; label: string; emoji: string }[] = [
+  { value: 'checking',   label: 'Checking',   emoji: '💳' },
+  { value: 'savings',    label: 'Savings',    emoji: '🏦' },
+  { value: 'credit',     label: 'Credit',     emoji: '💰' },
+  { value: 'investment', label: 'Investment', emoji: '📈' },
+  { value: 'other',      label: 'Other',      emoji: '📋' },
 ];
+
+const ACCOUNT_BG = ['#0D9488', '#7C3AED', '#2563EB', '#D97706', '#059669'];
 
 export default function AccountsScreen() {
   const colorScheme = useColorScheme();
@@ -40,49 +35,27 @@ export default function AccountsScreen() {
   const [saving, setSaving] = useState(false);
 
   const loadAccounts = useCallback(async () => {
-    if (!user?.id) {
-      setAccounts([]);
-      setLoading(false);
-      return;
-    }
-    const { data } = await supabase
-      .from('bank_accounts')
-      .select('*')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: true });
+    if (!user?.id) { setAccounts([]); setLoading(false); return; }
+    const { data } = await (supabase as any).from('bank_accounts').select('*')
+      .eq('user_id', user.id).order('created_at', { ascending: true });
     setAccounts((data ?? []) as BankAccount[]);
     setLoading(false);
   }, [user?.id]);
 
-  useFocusEffect(
-    useCallback(() => {
-      setLoading(true);
-      loadAccounts();
-    }, [loadAccounts])
-  );
+  useFocusEffect(useCallback(() => { setLoading(true); loadAccounts(); }, [loadAccounts]));
 
   const openAdd = () => {
-    setEditingId(null);
-    setName('');
-    setAccountType('checking');
-    setBalance('');
-    setCurrency(profile?.currency ?? 'USD');
-    setShowForm(true);
+    setEditingId(null); setName(''); setAccountType('checking');
+    setBalance(''); setCurrency(profile?.currency ?? 'USD'); setShowForm(true);
   };
 
   const openEdit = (a: BankAccount) => {
-    setEditingId(a.id);
-    setName(a.name);
+    setEditingId(a.id); setName(a.name);
     setAccountType(a.account_type ?? 'checking');
-    setBalance(String(a.balance));
-    setCurrency(a.currency);
-    setShowForm(true);
+    setBalance(String(a.balance)); setCurrency(a.currency); setShowForm(true);
   };
 
-  const closeForm = () => {
-    setShowForm(false);
-    setEditingId(null);
-  };
+  const closeForm = () => { setShowForm(false); setEditingId(null); };
 
   const save = async () => {
     const trimmedName = name.trim();
@@ -94,270 +67,237 @@ export default function AccountsScreen() {
     await ensureSession(session);
     if (editingId) {
       const { error } = await (supabase.from('bank_accounts') as any)
-        .update({
-          name: trimmedName,
-          account_type: accountType,
-          balance: numBalance,
-          currency: currency.trim() || 'USD',
-        })
-        .eq('id', editingId)
-        .eq('user_id', user.id);
+        .update({ name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD' })
+        .eq('id', editingId).eq('user_id', user.id);
       if (error) Alert.alert('Error', error.message);
-      else {
-        closeForm();
-        loadAccounts();
-      }
+      else { closeForm(); loadAccounts(); }
     } else {
-      const { error } = await (supabase.from('bank_accounts') as any).insert({
-        user_id: user.id,
-        name: trimmedName,
-        account_type: accountType,
-        balance: numBalance,
-        currency: currency.trim() || 'USD',
-      });
+      const { error } = await (supabase.from('bank_accounts') as any)
+        .insert({ user_id: user.id, name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD' });
       if (error) Alert.alert('Error', error.message);
-      else {
-        closeForm();
-        loadAccounts();
-      }
+      else { closeForm(); loadAccounts(); }
     }
     setSaving(false);
   };
 
   const remove = (id: string) => {
-    Alert.alert('Remove account', 'Remove this bank account?', [
+    Alert.alert('Remove account', 'Are you sure?', [
       { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: async () => {
-          await supabase.from('bank_accounts').delete().eq('id', id).eq('user_id', user?.id ?? '');
-          if (editingId === id) closeForm();
-          loadAccounts();
-        },
-      },
+      { text: 'Remove', style: 'destructive', onPress: async () => {
+        await supabase.from('bank_accounts').delete().eq('id', id).eq('user_id', user?.id ?? '');
+        if (editingId === id) closeForm();
+        loadAccounts();
+      }},
     ]);
   };
 
-  const totalBalance = accounts.reduce((sum, a) => sum + a.balance, 0);
+  const totalBalance = accounts.reduce((s, a) => s + a.balance, 0);
   const defaultCurrency = profile?.currency ?? 'USD';
 
   if (!user?.id) {
     return (
       <View style={[styles.centered, { backgroundColor: colors.background }]}>
-        <Text style={[styles.emptyTitle, { color: colors.text }]}>Bank accounts</Text>
-        <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          Sign in or set up Supabase to add and track bank accounts.
-        </Text>
+        <Text style={styles.centeredEmoji}>🏦</Text>
+        <Text style={[styles.centeredTitle, { color: colors.text }]}>Bank accounts</Text>
+        <Text style={[styles.centeredSub, { color: colors.textSecondary }]}>Sign in to track your accounts.</Text>
       </View>
     );
   }
 
   return (
-    <ScrollView
-      style={[styles.scroll, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.scrollContent}
-      keyboardShouldPersistTaps="handled">
-      <View style={[styles.totalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <Text style={[styles.totalLabel, { color: colors.textSecondary }]}>Total balance</Text>
-        <Text style={[styles.totalAmount, { color: colors.text }]}>
-          {defaultCurrency} {totalBalance.toLocaleString()}
-        </Text>
-      </View>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 
-      {showForm && (
-        <View style={[styles.formCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.formTitle, { color: colors.text }]}>
-            {editingId ? 'Edit account' : 'Add account'}
-          </Text>
-          <TextInput
-            style={[styles.input, { color: colors.text, borderColor: colors.border }]}
-            placeholder="Account name (e.g. Main Checking)"
-            placeholderTextColor={colors.textSecondary}
-            value={name}
-            onChangeText={setName}
-          />
-          <View style={styles.typeRow}>
-            {ACCOUNT_TYPES.map((t) => (
-              <Pressable
-                key={t.value}
-                style={[
-                  styles.typeChip,
-                  {
-                    backgroundColor: accountType === t.value ? colors.tint + '25' : colors.background,
-                    borderColor: accountType === t.value ? colors.tint : colors.border,
-                  },
-                ]}
-                onPress={() => setAccountType(t.value)}>
-                <Text
-                  style={[
-                    styles.typeChipText,
-                    { color: accountType === t.value ? colors.tint : colors.text },
-                  ]}>
-                  {t.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          <TextInput
-            style={[styles.input, { color: colors.text, borderColor: colors.border }]}
-            placeholder="Balance"
-            placeholderTextColor={colors.textSecondary}
-            value={balance}
-            onChangeText={setBalance}
-            keyboardType="decimal-pad"
-          />
-          <TextInput
-            style={[styles.input, { color: colors.text, borderColor: colors.border }]}
-            placeholder="Currency (e.g. USD)"
-            placeholderTextColor={colors.textSecondary}
-            value={currency}
-            onChangeText={setCurrency}
-          />
-          <View style={styles.formActions}>
-            <Pressable style={[styles.cancelBtn, { borderColor: colors.border }]} onPress={closeForm}>
-              <Text style={[styles.cancelBtnText, { color: colors.text }]}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.saveBtn, { backgroundColor: colors.tint }]}
-              onPress={save}
-              disabled={saving}>
-              {saving ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <Text style={styles.saveBtnText}>Save</Text>
-              )}
-            </Pressable>
-          </View>
+        {/* Header */}
+        <View style={styles.pageHeader}>
+          <Text style={[styles.pageTitle, { color: colors.text }]}>Accounts</Text>
+          <Pressable style={[styles.addBtn, { backgroundColor: colors.tint }]} onPress={openAdd}>
+            <Text style={styles.addBtnText}>+ Add</Text>
+          </Pressable>
         </View>
-      )}
 
-      {loading ? (
-        <ActivityIndicator color={colors.tint} style={styles.loader} />
-      ) : (
-        <>
-          {!showForm && (
-            <Pressable
-              style={[styles.addBtn, { backgroundColor: colors.tint }]}
-              onPress={openAdd}>
-              <SymbolView
-                name={{ ios: 'plus.circle.fill', android: 'add', web: 'add' }}
-                tintColor="#fff"
-                size={22}
-              />
-              <Text style={styles.addBtnText}>Add bank account</Text>
-            </Pressable>
-          )}
-          {accounts.map((a) => (
-            <Pressable
-              key={a.id}
-              style={[styles.accountCard, { backgroundColor: colors.card, borderColor: colors.border }]}
-              onPress={() => openEdit(a)}>
-              <View style={styles.accountRow}>
-                <View>
-                  <Text style={[styles.accountName, { color: colors.text }]}>{a.name}</Text>
-                  <Text style={[styles.accountType, { color: colors.textSecondary }]}>
-                    {ACCOUNT_TYPES.find((t) => t.value === a.account_type)?.label ?? 'Other'}
-                  </Text>
-                </View>
-                <Text style={[styles.accountBalance, { color: colors.text }]}>
-                  {a.currency} {a.balance.toLocaleString()}
-                </Text>
-              </View>
-              <Pressable
-                style={styles.deleteWrap}
-                onPress={() => remove(a.id)}
-                hitSlop={8}>
-                <Text style={[styles.deleteText, { color: colors.negative }]}>Remove</Text>
-              </Pressable>
-            </Pressable>
-          ))}
-          {accounts.length === 0 && !showForm && (
-            <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-              No accounts yet. Tap "Add bank account" to add one.
+        {/* Total balance hero */}
+        <View style={[styles.heroCard, { backgroundColor: colors.hero }]}>
+          <Text style={[styles.heroLabel, { color: colors.heroText, opacity: 0.75 }]}>Net Worth</Text>
+          <Text style={[styles.heroAmount, { color: colors.heroText }]}>
+            {defaultCurrency} {totalBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </Text>
+          <Text style={[styles.heroSub, { color: colors.heroText, opacity: 0.65 }]}>
+            {accounts.length} account{accounts.length !== 1 ? 's' : ''}
+          </Text>
+        </View>
+
+        {loading ? (
+          <ActivityIndicator color={colors.tint} style={{ marginTop: 32 }} />
+        ) : accounts.length === 0 ? (
+          <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={styles.emptyEmoji}>🏦</Text>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>No accounts yet</Text>
+            <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
+              Add your bank accounts to track total net worth.
             </Text>
-          )}
-        </>
-      )}
-    </ScrollView>
+            <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={openAdd}>
+              <Text style={styles.primaryBtnText}>Add first account</Text>
+            </Pressable>
+          </View>
+        ) : (
+          accounts.map((a, idx) => {
+            const typeInfo = ACCOUNT_TYPES.find((t) => t.value === a.account_type) ?? ACCOUNT_TYPES[0];
+            const cardBg = ACCOUNT_BG[idx % ACCOUNT_BG.length];
+            const balPct = totalBalance > 0 ? (a.balance / totalBalance) * 100 : 0;
+            return (
+              <Pressable key={a.id} style={[styles.accountCard, { backgroundColor: cardBg }]}
+                onPress={() => openEdit(a)}>
+                <View style={styles.accountCardTop}>
+                  <View style={styles.accountCardLeft}>
+                    <Text style={styles.accountEmoji}>{typeInfo.emoji}</Text>
+                    <View>
+                      <Text style={styles.accountName}>{a.name}</Text>
+                      <Text style={styles.accountTypeLabel}>{typeInfo.label}</Text>
+                    </View>
+                  </View>
+                  <Pressable style={styles.accountEditBtn} onPress={() => remove(a.id)} hitSlop={12}>
+                    <Text style={styles.accountEditText}>✕</Text>
+                  </Pressable>
+                </View>
+                <Text style={styles.accountBalance}>
+                  {a.currency} {Number(a.balance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </Text>
+                <View style={styles.accountCardBottom}>
+                  <View style={styles.accountBarTrack}>
+                    <View style={[styles.accountBarFill, { width: `${balPct}%` as any }]} />
+                  </View>
+                  <Text style={styles.accountPct}>{balPct.toFixed(0)}% of total</Text>
+                </View>
+              </Pressable>
+            );
+          })
+        )}
+      </ScrollView>
+
+      {/* Add/Edit bottom sheet modal */}
+      <Modal visible={showForm} animationType="slide" presentationStyle="pageSheet" onRequestClose={closeForm}>
+        <SafeAreaView style={[styles.modalContainer, { backgroundColor: colors.background }]}>
+          <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>
+              {editingId ? 'Edit account' : 'Add account'}
+            </Text>
+            <Pressable onPress={closeForm}>
+              <Text style={[styles.modalClose, { color: colors.tint }]}>Cancel</Text>
+            </Pressable>
+          </View>
+
+          <ScrollView contentContainerStyle={styles.modalContent} keyboardShouldPersistTaps="handled">
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Account name</Text>
+            <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder="e.g. NCBA Savings" placeholderTextColor={colors.textSecondary}
+              value={name} onChangeText={setName} />
+
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Account type</Text>
+            <View style={styles.typeGrid}>
+              {ACCOUNT_TYPES.map((t) => {
+                const sel = accountType === t.value;
+                return (
+                  <Pressable key={t.value}
+                    style={[styles.typeTile, {
+                      backgroundColor: sel ? colors.tint + '15' : colors.card,
+                      borderColor: sel ? colors.tint : colors.border, borderWidth: sel ? 2 : 1,
+                    }]}
+                    onPress={() => setAccountType(t.value)}>
+                    <Text style={styles.typeEmoji}>{t.emoji}</Text>
+                    <Text style={[styles.typeLabel, { color: sel ? colors.tint : colors.text }]}>{t.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Balance</Text>
+            <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder="0.00" placeholderTextColor={colors.textSecondary}
+              value={balance} onChangeText={setBalance} keyboardType="decimal-pad" />
+
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Currency</Text>
+            <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder="USD" placeholderTextColor={colors.textSecondary}
+              value={currency} onChangeText={setCurrency} autoCapitalize="characters" />
+
+            <Pressable style={[styles.saveBtn, { backgroundColor: colors.tint }]}
+              onPress={save} disabled={saving}>
+              {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>Save account</Text>}
+            </Pressable>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1 },
-  scrollContent: { padding: 20, paddingBottom: 40 },
-  centered: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
-  emptyTitle: { fontSize: 18, fontWeight: '600', marginBottom: 8 },
-  hint: { fontSize: 14, textAlign: 'center' },
-  totalCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 20,
-    marginBottom: 20,
+  container: { flex: 1 },
+  content: { paddingBottom: 48 },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 8 },
+  centeredEmoji: { fontSize: 40, marginBottom: 8 },
+  centeredTitle: { fontSize: 20, fontWeight: '700' },
+  centeredSub: { fontSize: 14, textAlign: 'center' },
+
+  pageHeader: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: 20, paddingTop: 16, paddingBottom: 20,
   },
-  totalLabel: { fontSize: 14, marginBottom: 4 },
-  totalAmount: { fontSize: 28, fontWeight: '700' },
-  formCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 20,
-    marginBottom: 20,
+  pageTitle: { fontSize: 28, fontWeight: '800' },
+  addBtn: { paddingVertical: 8, paddingHorizontal: 18, borderRadius: 20 },
+  addBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+
+  heroCard: {
+    marginHorizontal: 20, borderRadius: 24, padding: 24, marginBottom: 24,
   },
-  formTitle: { fontSize: 18, fontWeight: '600', marginBottom: 16 },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 16,
-    marginBottom: 12,
+  heroLabel: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
+  heroAmount: { fontSize: 36, fontWeight: '800', letterSpacing: -1, marginBottom: 6 },
+  heroSub: { fontSize: 13 },
+
+  emptyCard: {
+    margin: 20, borderRadius: 24, borderWidth: 1, padding: 32, alignItems: 'center', gap: 8,
   },
-  typeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
-  typeChip: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-    borderWidth: 2,
-  },
-  typeChipText: { fontSize: 13, fontWeight: '600' },
-  formActions: { flexDirection: 'row', gap: 12, marginTop: 8 },
-  cancelBtn: {
-    flex: 1,
-    paddingVertical: 14,
-    borderRadius: 12,
-    borderWidth: 2,
-    alignItems: 'center',
-  },
-  cancelBtnText: { fontSize: 16, fontWeight: '600' },
-  saveBtn: {
-    flex: 1,
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  saveBtnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 16,
-    borderRadius: 12,
-    marginBottom: 16,
-  },
-  addBtnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  loader: { marginVertical: 24 },
+  emptyEmoji: { fontSize: 40, marginBottom: 8 },
+  emptyTitle: { fontSize: 18, fontWeight: '700' },
+  emptySub: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
+  primaryBtn: { borderRadius: 14, paddingVertical: 14, paddingHorizontal: 24, alignItems: 'center', marginTop: 8 },
+  primaryBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+
   accountCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 16,
-    marginBottom: 12,
+    marginHorizontal: 20, marginBottom: 16, borderRadius: 24, padding: 20,
   },
-  accountRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  accountName: { fontSize: 17, fontWeight: '600' },
-  accountType: { fontSize: 13, marginTop: 2 },
-  accountBalance: { fontSize: 18, fontWeight: '600' },
-  deleteWrap: { marginTop: 12 },
-  deleteText: { fontSize: 14 },
-  emptyText: { fontSize: 14, textAlign: 'center', marginTop: 8 },
+  accountCardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+  accountCardLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  accountEmoji: { fontSize: 28, width: 40, textAlign: 'center' },
+  accountName: { fontSize: 16, fontWeight: '700', color: '#fff' },
+  accountTypeLabel: { fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
+  accountEditBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.2)', alignItems: 'center', justifyContent: 'center' },
+  accountEditText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  accountBalance: { fontSize: 28, fontWeight: '800', color: '#fff', letterSpacing: -0.5, marginBottom: 16 },
+  accountCardBottom: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  accountBarTrack: { flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.25)', overflow: 'hidden' },
+  accountBarFill: { height: 4, borderRadius: 2, backgroundColor: '#fff' },
+  accountPct: { fontSize: 12, color: 'rgba(255,255,255,0.7)', minWidth: 60, textAlign: 'right' },
+
+  // Modal
+  modalContainer: { flex: 1 },
+  modalHeader: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1,
+  },
+  modalTitle: { fontSize: 20, fontWeight: '700' },
+  modalClose: { fontSize: 16, fontWeight: '600' },
+  modalContent: { padding: 20, gap: 4, paddingBottom: 40 },
+  inputLabel: { fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8, marginTop: 8 },
+  input: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, fontSize: 16, marginBottom: 4 },
+  typeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 4 },
+  typeTile: {
+    width: '30%', flexGrow: 1, borderRadius: 14, padding: 12,
+    alignItems: 'center', gap: 4,
+  },
+  typeEmoji: { fontSize: 24 },
+  typeLabel: { fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  saveBtn: { borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 20 },
+  saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
 });

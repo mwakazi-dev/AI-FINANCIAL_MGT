@@ -1,52 +1,35 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
-  StyleSheet,
-  TextInput,
-  Pressable,
-  Alert,
-  Modal,
-  FlatList,
-  SafeAreaView,
-  ScrollView,
+  StyleSheet, TextInput, Pressable, Alert, Modal,
+  FlatList, SafeAreaView, ScrollView, View, Text,
 } from 'react-native';
-import { View, Text } from '@/components/Themed';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/lib/supabase';
 
 const CURRENCIES = [
-  { code: 'USD', symbol: '$', name: 'US Dollar', flag: '🇺🇸' },
-  { code: 'EUR', symbol: '€', name: 'Euro', flag: '🇪🇺' },
-  { code: 'GBP', symbol: '£', name: 'British Pound', flag: '🇬🇧' },
-  { code: 'KES', symbol: 'KSh', name: 'Kenyan Shilling', flag: '🇰🇪' },
-  { code: 'UGX', symbol: 'USh', name: 'Ugandan Shilling', flag: '🇺🇬' },
-  { code: 'TZS', symbol: 'TSh', name: 'Tanzanian Shilling', flag: '🇹🇿' },
-  { code: 'NGN', symbol: '₦', name: 'Nigerian Naira', flag: '🇳🇬' },
-  { code: 'GHS', symbol: '₵', name: 'Ghanaian Cedi', flag: '🇬🇭' },
-  { code: 'ZAR', symbol: 'R', name: 'South African Rand', flag: '🇿🇦' },
-  { code: 'EGP', symbol: 'E£', name: 'Egyptian Pound', flag: '🇪🇬' },
-  { code: 'ETB', symbol: 'Br', name: 'Ethiopian Birr', flag: '🇪🇹' },
-  { code: 'RWF', symbol: 'FRw', name: 'Rwandan Franc', flag: '🇷🇼' },
-  { code: 'XOF', symbol: 'CFA', name: 'West African CFA Franc', flag: '🌍' },
-  { code: 'JPY', symbol: '¥', name: 'Japanese Yen', flag: '🇯🇵' },
-  { code: 'CNY', symbol: '¥', name: 'Chinese Yuan', flag: '🇨🇳' },
-  { code: 'INR', symbol: '₹', name: 'Indian Rupee', flag: '🇮🇳' },
-  { code: 'AED', symbol: 'د.إ', name: 'UAE Dirham', flag: '🇦🇪' },
-  { code: 'SAR', symbol: '﷼', name: 'Saudi Riyal', flag: '🇸🇦' },
-  { code: 'CAD', symbol: 'C$', name: 'Canadian Dollar', flag: '🇨🇦' },
-  { code: 'AUD', symbol: 'A$', name: 'Australian Dollar', flag: '🇦🇺' },
-  { code: 'BRL', symbol: 'R$', name: 'Brazilian Real', flag: '🇧🇷' },
-  { code: 'MXN', symbol: 'MX$', name: 'Mexican Peso', flag: '🇲🇽' },
-  { code: 'CHF', symbol: 'Fr', name: 'Swiss Franc', flag: '🇨🇭' },
-  { code: 'SEK', symbol: 'kr', name: 'Swedish Krona', flag: '🇸🇪' },
-  { code: 'NOK', symbol: 'kr', name: 'Norwegian Krone', flag: '🇳🇴' },
-  { code: 'SGD', symbol: 'S$', name: 'Singapore Dollar', flag: '🇸🇬' },
-  { code: 'HKD', symbol: 'HK$', name: 'Hong Kong Dollar', flag: '🇭🇰' },
-  { code: 'MYR', symbol: 'RM', name: 'Malaysian Ringgit', flag: '🇲🇾' },
-  { code: 'PKR', symbol: '₨', name: 'Pakistani Rupee', flag: '🇵🇰' },
-  { code: 'BDT', symbol: '৳', name: 'Bangladeshi Taka', flag: '🇧🇩' },
+  { code: 'KES', symbol: 'KSh', name: 'Kenyan Shilling',       flag: '🇰🇪' },
+  { code: 'USD', symbol: '$',   name: 'US Dollar',             flag: '🇺🇸' },
+  { code: 'EUR', symbol: '€',   name: 'Euro',                  flag: '🇪🇺' },
+  { code: 'GBP', symbol: '£',   name: 'British Pound',         flag: '🇬🇧' },
+  { code: 'UGX', symbol: 'USh', name: 'Ugandan Shilling',      flag: '🇺🇬' },
+  { code: 'TZS', symbol: 'TSh', name: 'Tanzanian Shilling',    flag: '🇹🇿' },
+  { code: 'NGN', symbol: '₦',   name: 'Nigerian Naira',        flag: '🇳🇬' },
+  { code: 'GHS', symbol: '₵',   name: 'Ghanaian Cedi',         flag: '🇬🇭' },
+  { code: 'ZAR', symbol: 'R',   name: 'South African Rand',    flag: '🇿🇦' },
+  { code: 'EGP', symbol: 'E£',  name: 'Egyptian Pound',        flag: '🇪🇬' },
+  { code: 'INR', symbol: '₹',   name: 'Indian Rupee',          flag: '🇮🇳' },
+  { code: 'AED', symbol: 'د.إ', name: 'UAE Dirham',            flag: '🇦🇪' },
+  { code: 'JPY', symbol: '¥',   name: 'Japanese Yen',          flag: '🇯🇵' },
+  { code: 'CNY', symbol: '¥',   name: 'Chinese Yuan',          flag: '🇨🇳' },
+  { code: 'CAD', symbol: 'C$',  name: 'Canadian Dollar',       flag: '🇨🇦' },
+  { code: 'AUD', symbol: 'A$',  name: 'Australian Dollar',     flag: '🇦🇺' },
+  { code: 'BRL', symbol: 'R$',  name: 'Brazilian Real',        flag: '🇧🇷' },
+  { code: 'CHF', symbol: 'Fr',  name: 'Swiss Franc',           flag: '🇨🇭' },
+  { code: 'SGD', symbol: 'S$',  name: 'Singapore Dollar',      flag: '🇸🇬' },
+  { code: 'SAR', symbol: '﷼',   name: 'Saudi Riyal',           flag: '🇸🇦' },
 ];
 
 export default function ModalScreen() {
@@ -61,12 +44,10 @@ export default function ModalScreen() {
   const [pickerVisible, setPickerVisible] = useState(false);
   const [search, setSearch] = useState('');
 
-  const selectedCurrency = CURRENCIES.find((c) => c.code === currency);
-
-  const filteredCurrencies = CURRENCIES.filter(
-    (c) =>
-      c.code.toLowerCase().includes(search.toLowerCase()) ||
-      c.name.toLowerCase().includes(search.toLowerCase())
+  const selected = CURRENCIES.find((c) => c.code === currency);
+  const filtered = CURRENCIES.filter(
+    (c) => c.code.toLowerCase().includes(search.toLowerCase()) ||
+           c.name.toLowerCase().includes(search.toLowerCase())
   );
 
   const save = async () => {
@@ -74,128 +55,131 @@ export default function ModalScreen() {
     setSaving(true);
     const num = parseFloat(income);
     const { error } = await (supabase.from('profiles') as any)
-      .update({
-        monthly_income: isNaN(num) ? 0 : num,
-        currency: currency.trim() || 'USD',
-      })
+      .update({ monthly_income: isNaN(num) ? 0 : num, currency: currency.trim() || 'USD' })
       .eq('id', user.id);
     setSaving(false);
     if (error) Alert.alert('Error', error.message);
-    else {
-      await refreshProfile();
-      router.back();
-    }
-  };
-
-  const handleSignOut = () => {
-    router.back();
-    signOut();
+    else { await refreshProfile(); router.back(); }
   };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <ScrollView showsVerticalScrollIndicator={false}>
-        <Text style={[styles.title, { color: colors.text }]}>Settings</Text>
-        {user?.email && (
-          <Text style={[styles.email, { color: colors.textSecondary }]}>{user.email}</Text>
-        )}
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
 
-        <Text style={[styles.label, { color: colors.textSecondary }]}>Monthly income</Text>
-        <TextInput
-          style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
-          placeholder="0"
-          placeholderTextColor={colors.textSecondary}
-          value={income}
-          onChangeText={setIncome}
-          keyboardType="decimal-pad"
-        />
-
-        <Text style={[styles.label, { color: colors.textSecondary }]}>Currency</Text>
-        <Pressable
-          style={[styles.currencyBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
-          onPress={() => { setSearch(''); setPickerVisible(true); }}>
-          <Text style={[styles.currencyFlag]}>
-            {selectedCurrency?.flag ?? '🌐'}
-          </Text>
-          <View style={styles.currencyInfo}>
-            <Text style={[styles.currencyCode, { color: colors.text }]}>
-              {selectedCurrency?.code ?? currency}
-            </Text>
-            <Text style={[styles.currencyName, { color: colors.textSecondary }]}>
-              {selectedCurrency?.name ?? 'Select currency'}
-            </Text>
+        {/* Profile section */}
+        <View style={[styles.profileCard, { backgroundColor: colors.hero }]}>
+          <View style={styles.avatarRow}>
+            <View style={[styles.avatar, { backgroundColor: 'rgba(255,255,255,0.2)' }]}>
+              <Text style={styles.avatarText}>
+                {(profile?.full_name || user?.email || 'U')[0].toUpperCase()}
+              </Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.profileName, { color: colors.heroText }]}>
+                {profile?.full_name || 'Your profile'}
+              </Text>
+              <Text style={[styles.profileEmail, { color: colors.heroText, opacity: 0.75 }]}>
+                {user?.email}
+              </Text>
+            </View>
           </View>
-          <Text style={[styles.currencySymbol, { color: colors.tint }]}>
-            {selectedCurrency?.symbol ?? ''}
-          </Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 18, marginLeft: 8 }}>›</Text>
-        </Pressable>
+        </View>
 
-        <Pressable
-          style={[styles.btn, { backgroundColor: saving ? colors.border : colors.tint }]}
-          onPress={save}
-          disabled={saving}>
-          <Text style={styles.btnText}>{saving ? 'Saving…' : 'Save changes'}</Text>
-        </Pressable>
+        {/* Settings section */}
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>Finances</Text>
+        <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
 
-        <Pressable
-          style={[styles.signOutBtn, { borderColor: colors.border }]}
-          onPress={handleSignOut}>
-          <Text style={[styles.signOutText, { color: colors.negative }]}>Sign out</Text>
-        </Pressable>
-      </ScrollView>
-
-      {/* Currency Picker Modal */}
-      <Modal
-        visible={pickerVisible}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setPickerVisible(false)}>
-        <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
-          <View style={[styles.pickerHeader, { backgroundColor: colors.background, borderBottomColor: colors.border }]}>
-            <Text style={[styles.pickerTitle, { color: colors.text }]}>Select Currency</Text>
-            <Pressable onPress={() => setPickerVisible(false)}>
-              <Text style={[styles.pickerClose, { color: colors.tint }]}>Done</Text>
-            </Pressable>
-          </View>
-
-          <View style={[styles.searchContainer, { backgroundColor: colors.background }]}>
+          {/* Monthly income row */}
+          <View style={[styles.settingsRow, { borderBottomColor: colors.border }]}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.positiveMuted }]}>
+                <Text style={styles.settingsEmoji}>💰</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>Monthly income</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>Used for budget planning</Text>
+              </View>
+            </View>
             <TextInput
-              style={[styles.searchInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
-              placeholder="Search currency…"
+              style={[styles.settingsInput, { color: colors.text, borderColor: colors.border }]}
+              placeholder="0"
               placeholderTextColor={colors.textSecondary}
-              value={search}
-              onChangeText={setSearch}
-              autoFocus
+              value={income}
+              onChangeText={setIncome}
+              keyboardType="decimal-pad"
             />
           </View>
 
-          <FlatList
-            data={filteredCurrencies}
-            keyExtractor={(item) => item.code}
-            keyboardShouldPersistTaps="handled"
+          {/* Currency row */}
+          <Pressable style={styles.settingsRow} onPress={() => { setSearch(''); setPickerVisible(true); }}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>💱</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>Currency</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>
+                  {selected?.flag} {selected?.name ?? currency}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.settingsChevronRow}>
+              <Text style={[styles.settingsCurrencyCode, { color: colors.tint }]}>{currency}</Text>
+              <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
+            </View>
+          </Pressable>
+        </View>
+
+        <Pressable style={[styles.saveBtn, { backgroundColor: saving ? colors.border : colors.tint }]}
+          onPress={save} disabled={saving}>
+          <Text style={styles.saveBtnText}>{saving ? 'Saving…' : 'Save changes'}</Text>
+        </Pressable>
+
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>Account</Text>
+        <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Pressable style={styles.settingsRow} onPress={() => { router.back(); signOut(); }}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.negativeMuted }]}>
+                <Text style={styles.settingsEmoji}>🚪</Text>
+              </View>
+              <Text style={[styles.settingsLabel, { color: colors.negative }]}>Sign out</Text>
+            </View>
+            <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
+          </Pressable>
+        </View>
+      </ScrollView>
+
+      {/* Currency picker modal */}
+      <Modal visible={pickerVisible} animationType="slide" presentationStyle="pageSheet"
+        onRequestClose={() => setPickerVisible(false)}>
+        <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
+          <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
+            <Text style={[styles.pickerTitle, { color: colors.text }]}>Select Currency</Text>
+            <Pressable onPress={() => setPickerVisible(false)}>
+              <Text style={[styles.pickerDone, { color: colors.tint }]}>Done</Text>
+            </Pressable>
+          </View>
+          <View style={{ padding: 16 }}>
+            <TextInput
+              style={[styles.searchInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder="Search…" placeholderTextColor={colors.textSecondary}
+              value={search} onChangeText={setSearch} autoFocus
+            />
+          </View>
+          <FlatList data={filtered} keyExtractor={(i) => i.code} keyboardShouldPersistTaps="handled"
             renderItem={({ item }) => {
-              const isSelected = item.code === currency;
+              const sel = item.code === currency;
               return (
-                <Pressable
-                  style={[
-                    styles.currencyRow,
-                    { borderBottomColor: colors.border },
-                    isSelected && { backgroundColor: colors.tint + '18' },
-                  ]}
-                  onPress={() => {
-                    setCurrency(item.code);
-                    setPickerVisible(false);
-                  }}>
-                  <Text style={styles.rowFlag}>{item.flag}</Text>
-                  <View style={styles.rowInfo}>
-                    <Text style={[styles.rowCode, { color: colors.text }]}>{item.code}</Text>
-                    <Text style={[styles.rowName, { color: colors.textSecondary }]}>{item.name}</Text>
+                <Pressable style={[styles.currencyRow, { borderBottomColor: colors.border },
+                  sel && { backgroundColor: colors.tint + '12' }]}
+                  onPress={() => { setCurrency(item.code); setPickerVisible(false); }}>
+                  <Text style={styles.currencyFlag}>{item.flag}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.currencyCode, { color: colors.text }]}>{item.code}</Text>
+                    <Text style={[styles.currencyName, { color: colors.textSecondary }]}>{item.name}</Text>
                   </View>
-                  <Text style={[styles.rowSymbol, { color: colors.textSecondary }]}>{item.symbol}</Text>
-                  {isSelected && (
-                    <Text style={[styles.rowCheck, { color: colors.tint }]}>✓</Text>
-                  )}
+                  <Text style={[styles.currencySymbol, { color: colors.textSecondary }]}>{item.symbol}</Text>
+                  {sel && <Text style={[styles.currencyCheck, { color: colors.tint }]}>✓</Text>}
                 </Pressable>
               );
             }}
@@ -207,80 +191,59 @@ export default function ModalScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 24 },
-  title: { fontSize: 24, fontWeight: '700', marginBottom: 8 },
-  email: { fontSize: 14, marginBottom: 24 },
-  label: { fontSize: 13, fontWeight: '600', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    marginBottom: 24,
-  },
-  currencyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    marginBottom: 32,
-    gap: 12,
-  },
-  currencyFlag: { fontSize: 28 },
-  currencyInfo: { flex: 1, backgroundColor: 'transparent' },
-  currencyCode: { fontSize: 16, fontWeight: '600' },
-  currencyName: { fontSize: 13, marginTop: 2 },
-  currencySymbol: { fontSize: 18, fontWeight: '600' },
-  btn: {
-    paddingVertical: 16,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  btnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  signOutBtn: {
-    marginTop: 20,
-    paddingVertical: 14,
-    borderRadius: 12,
-    borderWidth: 2,
-    alignItems: 'center',
-  },
-  signOutText: { fontSize: 16, fontWeight: '600' },
+  container: { flex: 1 },
+  content: { paddingBottom: 48 },
 
-  // Picker modal
+  profileCard: { padding: 24, marginBottom: 28 },
+  avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  avatar: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: '#fff', fontSize: 24, fontWeight: '800' },
+  profileName: { fontSize: 18, fontWeight: '700' },
+  profileEmail: { fontSize: 13, marginTop: 2 },
+
+  sectionHeader: {
+    fontSize: 12, fontWeight: '700', textTransform: 'uppercase',
+    letterSpacing: 0.8, paddingHorizontal: 20, marginBottom: 8, marginTop: 4,
+  },
+  settingsCard: {
+    marginHorizontal: 20, borderRadius: 20, borderWidth: 1,
+    overflow: 'hidden', marginBottom: 20,
+  },
+  settingsRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    padding: 16, borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  settingsRowLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
+  settingsIcon: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  settingsEmoji: { fontSize: 18 },
+  settingsLabel: { fontSize: 15, fontWeight: '600' },
+  settingsHint: { fontSize: 12, marginTop: 2 },
+  settingsInput: {
+    borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8,
+    fontSize: 15, width: 100, textAlign: 'right',
+  },
+  settingsChevronRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  settingsCurrencyCode: { fontSize: 14, fontWeight: '700' },
+  settingsChevron: { fontSize: 22, fontWeight: '300' },
+
+  saveBtn: { marginHorizontal: 20, borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginBottom: 28 },
+  saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
+
   pickerContainer: { flex: 1 },
   pickerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1,
   },
   pickerTitle: { fontSize: 18, fontWeight: '700' },
-  pickerClose: { fontSize: 16, fontWeight: '600' },
-  searchContainer: { padding: 16 },
-  searchInput: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    fontSize: 16,
-  },
+  pickerDone: { fontSize: 16, fontWeight: '600' },
+  searchInput: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, fontSize: 16 },
   currencyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 14,
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20,
+    paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, gap: 14,
   },
-  rowFlag: { fontSize: 26 },
-  rowInfo: { flex: 1 },
-  rowCode: { fontSize: 16, fontWeight: '600' },
-  rowName: { fontSize: 13, marginTop: 2 },
-  rowSymbol: { fontSize: 16, fontWeight: '500', minWidth: 32, textAlign: 'right' },
-  rowCheck: { fontSize: 20, fontWeight: '700', marginLeft: 8 },
+  currencyFlag: { fontSize: 26 },
+  currencyCode: { fontSize: 16, fontWeight: '600' },
+  currencyName: { fontSize: 13, marginTop: 2 },
+  currencySymbol: { fontSize: 16, fontWeight: '500', minWidth: 32, textAlign: 'right' },
+  currencyCheck: { fontSize: 18, fontWeight: '700', marginLeft: 8 },
 });

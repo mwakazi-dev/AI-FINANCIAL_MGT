@@ -1,17 +1,22 @@
 import { useRouter, useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import { StyleSheet, ScrollView, Pressable } from 'react-native';
-import { SymbolView } from 'expo-symbols';
-import { View, Text } from '@/components/Themed';
+import { StyleSheet, ScrollView, Pressable, View, Text } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { listWidgets, deleteWidget } from '@/lib/dashboard';
 import { supabase } from '@/lib/supabase';
-import type { DashboardWidget } from '@/types/database';
-import type { BankAccount } from '@/types/database';
+import type { DashboardWidget, BankAccount } from '@/types/database';
 import { DashboardWidgetRenderer } from '@/components/widgets';
 import StockTicker from '@/components/StockTicker';
+import { SymbolView } from 'expo-symbols';
+
+const ACTIONS = [
+  { label: 'Budget',     icon: { ios: 'chart.pie.fill', android: 'pie_chart', web: 'pie_chart' }, route: '/(tabs)/budget',   emoji: '📊' },
+  { label: 'Invest',     icon: { ios: 'chart.line.uptrend.xyaxis', android: 'trending_up', web: 'trending_up' }, route: '/(tabs)/invest',   emoji: '📈' },
+  { label: 'Accounts',   icon: { ios: 'creditcard.fill', android: 'credit_card', web: 'credit_card' }, route: '/(tabs)/accounts', emoji: '🏦' },
+  { label: 'AI Agent',   icon: { ios: 'bubble.left.and.bubble.right.fill', android: 'chat', web: 'chat' }, route: '/(tabs)/chat',     emoji: '🤖' },
+] as const;
 
 export default function HomeScreen() {
   const colorScheme = useColorScheme();
@@ -29,176 +34,221 @@ export default function HomeScreen() {
 
   const loadAccounts = useCallback(async () => {
     if (!user?.id) return;
-    const { data } = await supabase.from('bank_accounts').select('*').eq('user_id', user.id);
+    const { data } = await (supabase as any).from('bank_accounts').select('*').eq('user_id', user.id);
     setAccounts((data ?? []) as BankAccount[]);
   }, [user?.id]);
 
-  useFocusEffect(
-    useCallback(() => {
-      loadWidgets();
-      loadAccounts();
-    }, [loadWidgets, loadAccounts])
-  );
+  useFocusEffect(useCallback(() => {
+    loadWidgets();
+    loadAccounts();
+  }, [loadWidgets, loadAccounts]));
 
   const handleRemoveWidget = useCallback(async (id: string) => {
     await deleteWidget(id);
     loadWidgets();
   }, [loadWidgets]);
 
-  const displayName = profile?.full_name || user?.email?.split('@')[0] || 'Guest';
+  const displayName = profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'there';
   const currency = profile?.currency ?? 'USD';
   const monthlyIncome = profile?.monthly_income ?? 0;
-  const totalBalance = accounts.reduce((sum, a) => sum + a.balance, 0);
+  const totalBalance = accounts.reduce((s, a) => s + a.balance, 0);
+
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
   return (
     <ScrollView
       style={[styles.scroll, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}>
+
+      {/* ── Header ── */}
       <View style={styles.headerRow}>
-        <View style={styles.header}>
-          <Text style={[styles.greeting, { color: colors.textSecondary }]}>Good day,</Text>
-          <Text style={[styles.title, { color: colors.text }]}>{displayName}</Text>
+        <View>
+          <Text style={[styles.greeting, { color: colors.textSecondary }]}>{greeting},</Text>
+          <Text style={[styles.name, { color: colors.text }]}>{displayName} 👋</Text>
         </View>
         <Pressable
-          style={[styles.settingsBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+          style={[styles.avatarBtn, { backgroundColor: colors.tint }]}
           onPress={() => router.push('/modal')}>
-          <SymbolView
-            name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }}
-            tintColor={colors.text}
-            size={22}
-          />
+          <Text style={styles.avatarText}>
+            {(profile?.full_name || user?.email || 'U')[0].toUpperCase()}
+          </Text>
         </Pressable>
       </View>
 
-      {accounts.length > 0 && (
+      {/* ── Hero balance card ── */}
+      <View style={[styles.heroCard, { backgroundColor: colors.hero }]}>
+        <Text style={[styles.heroLabel, { color: colors.heroText, opacity: 0.75 }]}>Total Balance</Text>
+        <Text style={[styles.heroAmount, { color: colors.heroText }]}>
+          {currency} {totalBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </Text>
+        <View style={styles.heroStats}>
+          <View style={styles.heroStat}>
+            <Text style={[styles.heroStatLabel, { color: colors.heroText, opacity: 0.7 }]}>Monthly Income</Text>
+            <Text style={[styles.heroStatValue, { color: colors.heroText }]}>
+              {currency} {Number(monthlyIncome).toLocaleString()}
+            </Text>
+          </View>
+          <View style={[styles.heroStatDivider, { backgroundColor: colors.heroText, opacity: 0.2 }]} />
+          <View style={styles.heroStat}>
+            <Text style={[styles.heroStatLabel, { color: colors.heroText, opacity: 0.7 }]}>Accounts</Text>
+            <Text style={[styles.heroStatValue, { color: colors.heroText }]}>{accounts.length}</Text>
+          </View>
+        </View>
         <Pressable
-          style={[styles.balanceCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+          style={[styles.heroManageBtn, { backgroundColor: 'rgba(255,255,255,0.15)' }]}
           onPress={() => router.push('/(tabs)/accounts')}>
-          <Text style={[styles.balanceLabel, { color: colors.textSecondary }]}>Total balance</Text>
-          <Text style={[styles.balanceAmount, { color: colors.text }]}>
-            {currency} {totalBalance.toLocaleString()}
-          </Text>
-          <Text style={[styles.balanceSub, { color: colors.textSecondary }]}>
-            {accounts.length} account{accounts.length !== 1 ? 's' : ''} · Tap to manage
-          </Text>
-        </Pressable>
-      )}
-
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <Text style={[styles.cardTitle, { color: colors.text }]}>Quick actions</Text>
-        <Pressable
-          style={[styles.actionBtn, { backgroundColor: colors.tint + '20' }]}
-          onPress={() => router.push('/(tabs)/budget')}>
-          <Text style={[styles.actionText, { color: colors.tint }]}>Create budget</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.actionBtn, { backgroundColor: colors.tint + '20' }]}
-          onPress={() => router.push('/(tabs)/invest')}>
-          <Text style={[styles.actionText, { color: colors.tint }]}>Investment advice</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.actionBtn, { backgroundColor: colors.tint + '20' }]}
-          onPress={() => router.push('/(tabs)/chat')}>
-          <Text style={[styles.actionText, { color: colors.tint }]}>Talk to AI agent</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.actionBtn, { backgroundColor: colors.tint + '20' }]}
-          onPress={() => router.push('/(tabs)/accounts')}>
-          <Text style={[styles.actionText, { color: colors.tint }]}>Bank accounts</Text>
+          <Text style={[styles.heroManageText, { color: colors.heroText }]}>Manage accounts →</Text>
         </Pressable>
       </View>
 
-      {/* Compact market ticker strip */}
+      {/* ── Quick actions 2×2 grid ── */}
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>Quick actions</Text>
+      <View style={styles.actionGrid}>
+        {ACTIONS.map((a) => (
+          <Pressable
+            key={a.label}
+            style={[styles.actionTile, { backgroundColor: colors.card, borderColor: colors.border }]}
+            onPress={() => router.push(a.route as any)}>
+            <View style={[styles.actionIconWrap, { backgroundColor: colors.tintMuted }]}>
+              <Text style={styles.actionEmoji}>{a.emoji}</Text>
+            </View>
+            <Text style={[styles.actionLabel, { color: colors.text }]}>{a.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      {/* ── Market ticker ── */}
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>Markets</Text>
       <View style={[styles.tickerCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <Text style={[styles.tickerLabel, { color: colors.textSecondary }]}>📈 Markets</Text>
         <StockTicker compact />
       </View>
 
-      <View style={styles.dashboardSection}>
-        <Text style={[styles.cardTitle, { color: colors.text }]}>Your dashboard</Text>
-        {widgets.length === 0 ? (
-          <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.hint, { color: colors.textSecondary }]}>
-              Ask the AI agent to add widgets. Try: “Show my spending by category”, “Budget progress”, “Income vs expenses”, or “Recent transactions”.
-            </Text>
-            <Pressable
-              style={[styles.actionBtn, { backgroundColor: colors.tint + '20' }]}
-              onPress={() => router.push('/(tabs)/chat')}>
-              <Text style={[styles.actionText, { color: colors.tint }]}>Open AI agent</Text>
-            </Pressable>
-          </View>
-        ) : (
-          widgets.map((w) => (
-            <DashboardWidgetRenderer
-              key={w.id}
-              widget={w}
-              userId={user!.id}
-              colors={colors}
-              currency={currency}
-              monthlyIncome={monthlyIncome}
-              onRemove={handleRemoveWidget}
-            />
-          ))
-        )}
+      {/* ── Dashboard widgets ── */}
+      <View style={styles.widgetHeader}>
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>Dashboard</Text>
+        <Pressable onPress={() => router.push('/(tabs)/chat')}>
+          <Text style={[styles.addWidgetLink, { color: colors.tint }]}>+ Add widget</Text>
+        </Pressable>
       </View>
+
+      {widgets.length === 0 ? (
+        <Pressable
+          style={[styles.emptyWidgetCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+          onPress={() => router.push('/(tabs)/chat')}>
+          <Text style={styles.emptyWidgetEmoji}>🤖</Text>
+          <Text style={[styles.emptyWidgetTitle, { color: colors.text }]}>Ask the AI agent</Text>
+          <Text style={[styles.emptyWidgetSub, { color: colors.textSecondary }]}>
+            "Show my spending", "Budget progress", "Income vs expenses"
+          </Text>
+        </Pressable>
+      ) : (
+        widgets.map((w) => (
+          <DashboardWidgetRenderer
+            key={w.id}
+            widget={w}
+            userId={user!.id}
+            colors={colors}
+            currency={currency}
+            monthlyIncome={monthlyIncome}
+            onRemove={handleRemoveWidget}
+          />
+        ))
+      )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   scroll: { flex: 1 },
-  scrollContent: { padding: 20, paddingBottom: 40 },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24 },
-  header: { flex: 1 },
-  settingsBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  balanceCard: {
-    borderRadius: 16,
+  content: { paddingBottom: 40 },
+
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 20,
+  },
+  greeting: { fontSize: 14, fontWeight: '500' },
+  name: { fontSize: 22, fontWeight: '700', marginTop: 2 },
+  avatarBtn: {
+    width: 42, height: 42, borderRadius: 21,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  avatarText: { color: '#fff', fontSize: 17, fontWeight: '700' },
+
+  heroCard: {
+    marginHorizontal: 20,
+    borderRadius: 24,
+    padding: 24,
+    marginBottom: 28,
+  },
+  heroLabel: { fontSize: 13, fontWeight: '600', letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 6 },
+  heroAmount: { fontSize: 38, fontWeight: '800', letterSpacing: -1, marginBottom: 20 },
+  heroStats: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
+  heroStat: { flex: 1 },
+  heroStatLabel: { fontSize: 12, fontWeight: '500', marginBottom: 4 },
+  heroStatValue: { fontSize: 16, fontWeight: '700' },
+  heroStatDivider: { width: 1, height: 36, marginHorizontal: 16 },
+  heroManageBtn: { borderRadius: 12, paddingVertical: 10, paddingHorizontal: 16, alignSelf: 'flex-start' },
+  heroManageText: { fontSize: 14, fontWeight: '600' },
+
+  sectionTitle: { fontSize: 18, fontWeight: '700', paddingHorizontal: 20, marginBottom: 12 },
+
+  actionGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    paddingHorizontal: 14,
+    gap: 12,
+    marginBottom: 28,
+  },
+  actionTile: {
+    width: '46%',
+    flexGrow: 1,
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 20,
-    marginBottom: 16,
+    padding: 18,
+    alignItems: 'flex-start',
+    gap: 12,
   },
-  balanceLabel: { fontSize: 14, marginBottom: 4 },
-  balanceAmount: { fontSize: 26, fontWeight: '700' },
-  balanceSub: { fontSize: 13, marginTop: 6 },
-  greeting: { fontSize: 15, marginBottom: 4 },
-  title: { fontSize: 26, fontWeight: '700' },
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 20,
-    marginBottom: 16,
+  actionIconWrap: {
+    width: 44, height: 44, borderRadius: 14,
+    alignItems: 'center', justifyContent: 'center',
   },
-  cardTitle: { fontSize: 18, fontWeight: '600', marginBottom: 12 },
-  actionBtn: {
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    marginBottom: 10,
-  },
-  actionText: { fontSize: 16, fontWeight: '600' },
-  hint: { fontSize: 14, lineHeight: 22 },
-  dashboardSection: { marginBottom: 24 },
-  emptyCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 20,
-    marginTop: 8,
-  },
+  actionEmoji: { fontSize: 22 },
+  actionLabel: { fontSize: 15, fontWeight: '600' },
+
   tickerCard: {
+    marginHorizontal: 20,
     borderRadius: 16,
     borderWidth: 1,
-    paddingTop: 12,
-    paddingBottom: 8,
-    marginBottom: 16,
+    paddingVertical: 10,
     overflow: 'hidden',
+    marginBottom: 28,
   },
-  tickerLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    paddingHorizontal: 16,
-    marginBottom: 6,
-    textTransform: 'uppercase',
+
+  widgetHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    marginBottom: 12,
   },
+  addWidgetLink: { fontSize: 14, fontWeight: '600' },
+
+  emptyWidgetCard: {
+    marginHorizontal: 20,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    padding: 28,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyWidgetEmoji: { fontSize: 32, marginBottom: 4 },
+  emptyWidgetTitle: { fontSize: 16, fontWeight: '600' },
+  emptyWidgetSub: { fontSize: 13, textAlign: 'center', lineHeight: 20 },
 });
