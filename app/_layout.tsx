@@ -4,14 +4,12 @@ import { Stack, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useCallback } from 'react';
-import { Alert } from 'react-native';
 import 'react-native-reanimated';
 
 import { useColorScheme } from '@/components/useColorScheme';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { LanguageProvider } from '@/contexts/LanguageContext';
 import { SubscriptionProvider, useSubscription } from '@/contexts/SubscriptionContext';
-import { getSubscriptionStatus } from '@/lib/subscription';
 import AuthScreen from '@/components/AuthScreen';
 
 export {
@@ -64,39 +62,15 @@ function RootLayoutNav() {
     async (event: { url: string }) => {
       const { path } = Linking.parse(event.url);
       if (path === 'payment-complete') {
-        const userId = session?.user?.id;
-        let upgraded = false;
-
-        if (userId) {
-          for (let attempt = 0; attempt < 5; attempt++) {
-            await new Promise((r) => setTimeout(r, 3000));
-            const { tier } = await getSubscriptionStatus(userId);
-            if (tier === 'premium') {
-              upgraded = true;
-              break;
-            }
-          }
-        }
-
         await refreshSubscription();
-
-        Alert.alert(
-          upgraded ? 'Payment Successful' : 'Payment Received',
-          upgraded
-            ? 'Your Premium subscription is now active!'
-            : 'Your payment was received. It may take a moment to activate.',
-          [{ text: 'OK', onPress: () => router.replace('/(tabs)') }]
-        );
+        router.replace('/(tabs)');
       }
     },
-    [router, refreshSubscription, session?.user?.id]
+    [router, refreshSubscription]
   );
 
   useEffect(() => {
     const sub = Linking.addEventListener('url', handleDeepLink);
-    Linking.getInitialURL().then((url) => {
-      if (url) handleDeepLink({ url });
-    });
     return () => sub.remove();
   }, [handleDeepLink]);
 

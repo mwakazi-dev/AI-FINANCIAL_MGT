@@ -32,15 +32,16 @@ async function setPremium(
   paystackSubscriptionCode: string | null,
   interval: string | null = null
 ) {
-  await supabase
-    .from('profiles')
-    .update({
-      subscription_tier: 'premium',
-      subscription_expires_at: expiresAt,
-      ...(paystackSubscriptionCode && { paystack_subscription_code: paystackSubscriptionCode }),
-      ...(interval && { subscription_interval: interval }),
-    })
-    .eq('id', userId);
+  const update: Record<string, unknown> = {
+    subscription_tier: 'premium',
+    subscription_expires_at: expiresAt,
+  };
+  if (paystackSubscriptionCode) update.paystack_subscription_code = paystackSubscriptionCode;
+  if (interval) update.subscription_interval = interval;
+
+  console.log('setPremium:', { userId, expiresAt, paystackSubscriptionCode, interval });
+  const { error } = await supabase.from('profiles').update(update).eq('id', userId);
+  if (error) console.error('setPremium DB error:', error);
 }
 
 async function setFree(userId: string) {
@@ -69,42 +70,59 @@ Deno.serve(async (req) => {
     return new Response('Invalid JSON', { status: 400 });
   }
 
+  console.log('Webhook event:', event.event, JSON.stringify(event.data).slice(0, 500));
+
   try {
     switch (event.event) {
       case 'charge.success': {
+        // Paystack charge.success: plan info is in plan_object, not plan
         const data = event.data as {
           metadata?: { user_id?: string };
-          plan?: { interval?: string };
-          subscription?: { subscription_code?: string; next_payment_date?: string };
+          plan_object?: { interval?: string; plan_code?: string };
+          plan?: { interval?: string; plan_code?: string };
         };
         const userId = data.metadata?.user_id;
-        if (!userId) break;
-        const sub = data.subscription;
-        const expiresAt = sub?.next_payment_date
-          ? new Date(sub.next_payment_date).toISOString()
-          : null;
-        const subCode = sub?.subscription_code ?? null;
-        const interval = data.plan?.interval ?? null;
-        await setPremium(userId, expiresAt, subCode, interval);
+        if (!userId) {
+          console.log('charge.success: no user_id in metadata');
+          break;
+        }
+        const planObj = data.plan_object ?? data.plan;
+        const interval = planObj?.interval ?? null;
+        await setPremium(userId, null, null, interval);
         break;
       }
       case 'subscription.create': {
+        // subscription.create has subscription_code, next_payment_date, plan, customer
         const data = event.data as {
           subscription_code?: string;
           next_payment_date?: string;
           plan?: { interval?: string };
           customer?: { email?: string };
+          metadata?: { user_id?: string };
         };
         const subCode = data.subscription_code ?? null;
         const expiresAt = data.next_payment_date
           ? new Date(data.next_payment_date).toISOString()
           : null;
         const interval = data.plan?.interval ?? null;
-        const email = data.customer?.email;
-        if (!email) break;
-        const { data: list } = await supabase.auth.admin.listUsers({ perPage: 500 });
-        const u = list?.users?.find((x) => x.email === email);
-        if (u) await setPremium(u.id, expiresAt, subCode, interval);
+
+        // Try user_id from metadata first, then fall back to email lookup
+        let userId = (data.metadata as { user_id?: string } | undefined)?.user_id;
+        if (!userId) {
+          const email = data.customer?.email;
+          if (!email) {
+            console.log('subscription.create: no user_id or email');
+            break;
+          }
+          const { data: list } = await supabase.auth.admin.listUsers({ perPage: 500 });
+          const u = list?.users?.find((x) => x.email === email);
+          if (!u) {
+            console.log('subscription.create: user not found for email:', email);
+            break;
+          }
+          userId = u.id;
+        }
+        await setPremium(userId, expiresAt, subCode, interval);
         break;
       }
       case 'subscription.disable':
@@ -136,11 +154,8 @@ Deno.serve(async (req) => {
         if (u) await setFree(u.id);
         break;
       }
-      case 'invoice.payment_failed': {
-        // Optional: could set status to 'attention' or leave premium until subscription.disable
-        break;
-      }
       default:
+        console.log('Unhandled event:', event.event);
         break;
     }
   } catch (e) {

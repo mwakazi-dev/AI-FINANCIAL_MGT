@@ -68,7 +68,9 @@ Deno.serve(async (req) => {
         amount: 100,
         plan: planCode,
         metadata: { user_id: user.id },
-        ...(body.callback_url ? { callback_url: body.callback_url } : {}),
+        ...(body.callback_url ? {
+          callback_url: `${supabaseUrl}/functions/v1/payment-redirect?redirect=${encodeURIComponent(body.callback_url)}`,
+        } : {}),
       }),
     });
     const json = await res.json();

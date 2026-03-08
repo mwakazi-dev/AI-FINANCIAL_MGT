@@ -1,9 +1,14 @@
 import React, { useState } from 'react';
-import { StyleSheet, View, Text, Pressable, Modal, ScrollView, ActivityIndicator, Alert, Linking } from 'react-native';
+import { StyleSheet, View, Text, Pressable, Modal, ScrollView, ActivityIndicator, Alert } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import * as Linking from 'expo-linking';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useSubscription } from '@/contexts/SubscriptionContext';
 import { createCheckoutSession, createPortalSession, PlanInterval } from '@/lib/subscriptionCheckout';
+import { getSubscriptionStatus } from '@/lib/subscription';
+import { useAuth } from '@/contexts/AuthContext';
 
 interface UpgradeModalProps {
   visible: boolean;
@@ -15,6 +20,8 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const { t } = useLanguage();
+  const { user } = useAuth();
+  const { refreshSubscription } = useSubscription();
   const [loading, setLoading] = useState<'subscribe' | 'restore' | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<PlanInterval>('monthly');
 
@@ -26,18 +33,47 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
     t('premium_benefit_5'),
   ];
 
+  const redirectUrl = Linking.createURL('payment-complete');
+
+  const pollForPremium = async () => {
+    if (!user?.id) return false;
+    for (let i = 0; i < 5; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const { tier } = await getSubscriptionStatus(user.id);
+      if (tier === 'premium') return true;
+    }
+    return false;
+  };
+
   const handleSubscribe = async () => {
     setLoading('subscribe');
     try {
       const result = await createCheckoutSession(selectedPlan);
-      setLoading(null);
       if (result.error) {
+        setLoading(null);
         Alert.alert(t('error'), result.error);
         return;
       }
-      if (result.url) {
-        await Linking.openURL(result.url);
+      if (!result.url) {
+        setLoading(null);
+        return;
+      }
+
+      const browserResult = await WebBrowser.openAuthSessionAsync(result.url, redirectUrl);
+
+      if (browserResult.type === 'success') {
+        const upgraded = await pollForPremium();
+        await refreshSubscription();
+        setLoading(null);
         onClose();
+        Alert.alert(
+          upgraded ? 'Payment Successful' : 'Payment Received',
+          upgraded
+            ? 'Your Premium subscription is now active!'
+            : 'Your payment was received. It may take a moment to activate.'
+        );
+      } else {
+        setLoading(null);
       }
     } catch (e) {
       setLoading(null);
@@ -49,14 +85,18 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
     setLoading('restore');
     try {
       const result = await createPortalSession();
-      setLoading(null);
       if (result.error) {
+        setLoading(null);
         Alert.alert(t('error'), result.error);
         return;
       }
       if (result.url) {
-        await Linking.openURL(result.url);
+        await WebBrowser.openAuthSessionAsync(result.url, redirectUrl);
+        await refreshSubscription();
+        setLoading(null);
         onClose();
+      } else {
+        setLoading(null);
       }
     } catch (e) {
       setLoading(null);
@@ -84,7 +124,6 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
               ))}
             </View>
 
-            {/* Plan selector */}
             <View style={styles.planSelector}>
               <Pressable
                 style={[
