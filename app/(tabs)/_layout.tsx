@@ -75,6 +75,32 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="reports"
+        options={{
+          title: 'Reports',
+          tabBarIcon: ({ color }) => (
+            <SymbolView
+              name={{ ios: 'chart.bar.doc.horizontal', android: 'assessment', web: 'assessment' }}
+              tintColor={color}
+              size={24}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="blogs"
+        options={{
+          title: 'Blogs',
+          tabBarIcon: ({ color }) => (
+            <SymbolView
+              name={{ ios: 'book.closed.fill', android: 'menu_book', web: 'menu_book' }}
+              tintColor={color}
+              size={24}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="chat"
         options={{
           title: 'Akili',

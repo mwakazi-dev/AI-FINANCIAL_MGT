@@ -200,6 +200,22 @@ export default function ModalScreen() {
           <Text style={styles.saveBtnText}>{saving ? t('saving') : t('save')}</Text>
         </Pressable>
 
+        {/* Legal */}
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
+          {t('legal_section')}
+        </Text>
+        <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Pressable style={[styles.settingsRow, { borderBottomWidth: 0 }]} onPress={() => router.push('/terms')}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>📄</Text>
+              </View>
+              <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('terms_and_conditions')}</Text>
+            </View>
+            <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
+          </Pressable>
+        </View>
+
         {/* Account section */}
         <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
           {t('account_section')}

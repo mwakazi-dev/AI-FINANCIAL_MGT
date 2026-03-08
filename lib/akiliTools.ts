@@ -1,0 +1,305 @@
+/**
+ * Akili CRUD tools: execute create/read/update/delete on app modules from chat.
+ * Actions are triggered when the AI includes AKILI_ACTION:{"action":"...","params":{...}} in its reply.
+ */
+import { supabase } from '@/lib/supabase';
+import {
+  checkAccountLimit,
+  checkTransactionLimit,
+  checkBudgetLimit,
+  checkWidgetLimit,
+} from '@/lib/subscription';
+import { addAccountTransaction, type TransactionType } from '@/lib/accountTransactions';
+import { createWidget, deleteWidget, listWidgets, type WidgetKind } from '@/lib/dashboard';
+import { saveBudgetToSupabase } from '@/lib/budgetAgent';
+import type { AIBudget } from '@/lib/budgetAgent';
+
+export type AkiliAction =
+  | 'create_account'
+  | 'update_account'
+  | 'delete_account'
+  | 'delete_all_accounts'
+  | 'add_transaction'
+  | 'delete_transaction'
+  | 'create_budget'
+  | 'delete_budget'
+  | 'add_widget'
+  | 'delete_widget'
+  | 'update_profile';
+
+export type AkiliParams = {
+  create_account?: { name: string; account_type?: string; balance?: number; currency?: string };
+  update_account?: { account_id?: string; account_name?: string; name?: string; balance?: number; currency?: string };
+  delete_account?: { account_id?: string; account_name?: string };
+  delete_all_accounts?: Record<string, never>;
+  add_transaction?: {
+    account_name?: string;
+    account_id?: string;
+    type: TransactionType;
+    amount: number;
+    note?: string;
+    transfer_to_account_name?: string;
+    date?: string;
+  };
+  delete_transaction?: { transaction_id?: string; account_name?: string; amount?: number; date?: string };
+  create_budget?: {
+    name: string;
+    period?: 'monthly' | 'weekly';
+    total_amount: number;
+    categories?: { name: string; planned_amount: number }[];
+  };
+  delete_budget?: { budget_id?: string; budget_name?: string };
+  add_widget?: { kind: WidgetKind; config?: Record<string, unknown> };
+  delete_widget?: { widget_id?: string; kind?: string };
+  update_profile?: { monthly_income?: number; currency?: string; risk_tolerance?: 'conservative' | 'moderate' | 'aggressive' };
+};
+
+export interface AkiliActionResult {
+  success: boolean;
+  message: string;
+  error?: string;
+}
+
+async function getAccountByIdOrName(userId: string, id?: string, name?: string): Promise<{ id: string; name: string } | null> {
+  if (id) {
+    const { data } = await (supabase as any).from('bank_accounts').select('id, name').eq('id', id).eq('user_id', userId).single();
+    return data;
+  }
+  if (name) {
+    const { data } = await (supabase as any).from('bank_accounts').select('id, name').eq('user_id', userId).ilike('name', name).limit(1).maybeSingle();
+    if (data) return data;
+    const { data: list } = await (supabase as any).from('bank_accounts').select('id, name').eq('user_id', userId);
+    const match = (list ?? []).find((a: { name: string }) => a.name.toLowerCase().includes(name.toLowerCase()));
+    return match ?? null;
+  }
+  return null;
+}
+
+async function getBudgetByIdOrName(userId: string, id?: string, name?: string): Promise<{ id: string; name: string } | null> {
+  if (id) {
+    const { data } = await (supabase as any).from('budgets').select('id, name').eq('id', id).eq('user_id', userId).single();
+    return data;
+  }
+  if (name) {
+    const { data } = await (supabase as any).from('budgets').select('id, name').eq('user_id', userId).ilike('name', name).limit(1).maybeSingle();
+    return data ?? null;
+  }
+  return null;
+}
+
+export async function executeAkiliAction(
+  userId: string,
+  action: AkiliAction,
+  params: AkiliParams[keyof AkiliParams],
+  options: { isPremium: boolean }
+): Promise<AkiliActionResult> {
+  const { isPremium } = options;
+
+  try {
+    switch (action) {
+      case 'create_account': {
+        const p = params as AkiliParams['create_account'];
+        if (!p?.name?.trim()) return { success: false, message: '', error: 'Account name is required' };
+        if (!isPremium) {
+          const limit = await checkAccountLimit(userId);
+          if (!limit.allowed) return { success: false, message: '', error: 'Free plan limit reached. Upgrade to add more accounts.' };
+        }
+        const type = (p.account_type ?? 'other').toLowerCase();
+        const accountType = ['checking', 'savings', 'credit', 'investment', 'other'].includes(type) ? type : 'other';
+        const balance = Number(p.balance) || 0;
+        const currency = (p.currency ?? 'USD').trim() || 'USD';
+        const { error } = await (supabase as any).from('bank_accounts').insert({
+          user_id: userId,
+          name: p.name.trim(),
+          account_type: accountType,
+          balance,
+          currency,
+        });
+        if (error) return { success: false, message: '', error: error.message };
+        return { success: true, message: `Created account "${p.name.trim()}" with balance ${currency} ${balance.toLocaleString()}.` };
+      }
+
+      case 'update_account': {
+        const p = params as AkiliParams['update_account'];
+        const acc = await getAccountByIdOrName(userId, p?.account_id, p?.account_name);
+        if (!acc) return { success: false, message: '', error: 'Account not found' };
+        const updates: Record<string, unknown> = {};
+        if (p?.name?.trim()) updates.name = p.name.trim();
+        if (typeof p?.balance === 'number') updates.balance = p.balance;
+        if (p?.currency?.trim()) updates.currency = p.currency.trim();
+        if (Object.keys(updates).length === 0) return { success: false, message: '', error: 'Nothing to update' };
+        const { error } = await (supabase as any).from('bank_accounts').update(updates).eq('id', acc.id).eq('user_id', userId);
+        if (error) return { success: false, message: '', error: error.message };
+        return { success: true, message: `Updated account "${acc.name}".` };
+      }
+
+      case 'delete_account': {
+        const p = params as AkiliParams['delete_account'];
+        const acc = await getAccountByIdOrName(userId, p?.account_id, p?.account_name);
+        if (!acc) return { success: false, message: '', error: 'Account not found' };
+        const { error } = await (supabase as any).from('bank_accounts').delete().eq('id', acc.id).eq('user_id', userId);
+        if (error) return { success: false, message: '', error: error.message };
+        return { success: true, message: `Deleted account "${acc.name}".` };
+      }
+
+      case 'delete_all_accounts': {
+        const { data: accounts } = await (supabase as any).from('bank_accounts').select('id, name').eq('user_id', userId);
+        const list = (accounts ?? []) as { id: string; name: string }[];
+        if (list.length === 0) return { success: true, message: 'No accounts to delete.' };
+        for (const acc of list) {
+          await (supabase as any).from('bank_accounts').delete().eq('id', acc.id).eq('user_id', userId);
+        }
+        return { success: true, message: `Deleted ${list.length} account(s): ${list.map((a) => a.name).join(', ')}.` };
+      }
+
+      case 'add_transaction': {
+        const p = params as AkiliParams['add_transaction'];
+        if (!p?.type || typeof p?.amount !== 'number' || p.amount <= 0)
+          return { success: false, message: '', error: 'Valid type and amount required' };
+        if (!isPremium) {
+          const limit = await checkTransactionLimit(userId);
+          if (!limit.allowed) return { success: false, message: '', error: 'Free plan transaction limit reached this month.' };
+        }
+        const acc = await getAccountByIdOrName(userId, p.account_id, p.account_name);
+        if (!acc) return { success: false, message: '', error: 'Account not found' };
+        let transferToId: string | null = null;
+        if (p.type === 'transfer' && (p.transfer_to_account_name || p.transfer_to_account_name === '')) {
+          const toAcc = await getAccountByIdOrName(userId, undefined, p.transfer_to_account_name);
+          if (!toAcc || toAcc.id === acc.id) return { success: false, message: '', error: 'Transfer target account not found or same account' };
+          transferToId = toAcc.id;
+        }
+        const result = await addAccountTransaction(userId, {
+          bank_account_id: acc.id,
+          type: p.type as TransactionType,
+          amount: p.amount,
+          note: p.note ?? null,
+          transaction_date: p.date ?? new Date().toISOString().slice(0, 10),
+          transfer_to_account_id: transferToId,
+        });
+        if (!result.success) return { success: false, message: '', error: result.error };
+        const typeLabel = p.type === 'deposit' ? 'Deposit' : p.type === 'withdrawal' ? 'Withdrawal' : 'Transfer';
+        return { success: true, message: `${typeLabel} of ${p.amount.toLocaleString()} recorded for "${acc.name}".` };
+      }
+
+      case 'delete_transaction': {
+        const p = params as AkiliParams['delete_transaction'];
+        if (p?.transaction_id) {
+          const { deleteAccountTransaction } = await import('@/lib/accountTransactions');
+          const result = await deleteAccountTransaction(userId, p.transaction_id);
+          if (!result.success) return { success: false, message: '', error: result.error };
+          return { success: true, message: 'Transaction deleted.' };
+        }
+        return { success: false, message: '', error: 'Transaction ID required to delete. Ask user to confirm which transaction.' };
+      }
+
+      case 'create_budget': {
+        const p = params as AkiliParams['create_budget'];
+        if (!p?.name?.trim() || typeof p?.total_amount !== 'number')
+          return { success: false, message: '', error: 'Budget name and total_amount required' };
+        if (!isPremium) {
+          const limit = await checkBudgetLimit(userId);
+          if (!limit.allowed) return { success: false, message: '', error: 'Free plan allows one budget. Upgrade for more.' };
+        }
+        const period = p.period === 'weekly' ? 'weekly' : 'monthly';
+        const today = new Date();
+        const startDate = today.toISOString().slice(0, 10);
+        const endDate = period === 'monthly'
+          ? new Date(today.getFullYear(), today.getMonth() + 1, 0).toISOString().slice(0, 10)
+          : new Date(today.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const categories = Array.isArray(p.categories) && p.categories.length > 0
+          ? p.categories.map((c) => ({ name: c.name, planned_amount: Number(c.planned_amount) || 0, icon: '' }))
+          : [
+              { name: 'General', planned_amount: p.total_amount, icon: '💰' },
+            ];
+        const budget: AIBudget = {
+          name: p.name.trim(),
+          period: period,
+          total_amount: p.total_amount,
+          start_date: startDate,
+          end_date: endDate,
+          categories,
+        };
+        const result = await saveBudgetToSupabase(userId, budget);
+        if (!result.success) return { success: false, message: '', error: result.error };
+        return { success: true, message: `Budget "${p.name.trim()}" created with ${categories.length} categories.` };
+      }
+
+      case 'delete_budget': {
+        const p = params as AkiliParams['delete_budget'];
+        const budget = await getBudgetByIdOrName(userId, p?.budget_id, p?.budget_name);
+        if (!budget) return { success: false, message: '', error: 'Budget not found' };
+        await (supabase as any).from('budget_categories').delete().eq('budget_id', budget.id);
+        const { error } = await (supabase as any).from('budgets').delete().eq('id', budget.id).eq('user_id', userId);
+        if (error) return { success: false, message: '', error: error.message };
+        return { success: true, message: `Budget "${budget.name}" deleted.` };
+      }
+
+      case 'add_widget': {
+        const p = params as AkiliParams['add_widget'];
+        const kind = p?.kind ?? 'recent_transactions';
+        if (!isPremium) {
+          const limit = await checkWidgetLimit(userId);
+          if (!limit.allowed) return { success: false, message: '', error: 'Free plan allows one widget. Upgrade for more.' };
+        }
+        const widget = await createWidget(userId, kind, (p?.config as any) ?? {});
+        if (!widget) return { success: false, message: '', error: 'Widget already exists or failed to create.' };
+        return { success: true, message: `Added "${kind.replace(/_/g, ' ')}" widget to your dashboard.` };
+      }
+
+      case 'delete_widget': {
+        const p = params as AkiliParams['delete_widget'];
+        if (p?.widget_id) {
+          const ok = await deleteWidget(p.widget_id);
+          return { success: ok, message: ok ? 'Widget removed.' : 'Widget not found.', error: ok ? undefined : 'Delete failed' };
+        }
+        if (p?.kind) {
+          const widgets = await listWidgets(userId);
+          const w = widgets.find((x) => x.kind === p.kind);
+          if (!w) return { success: false, message: '', error: 'No widget of that type found.' };
+          const ok = await deleteWidget(w.id);
+          return { success: ok, message: ok ? 'Widget removed.' : 'Failed to remove.', error: ok ? undefined : 'Delete failed' };
+        }
+        return { success: false, message: '', error: 'widget_id or kind required' };
+      }
+
+      case 'update_profile': {
+        const p = params as AkiliParams['update_profile'];
+        const updates: Record<string, unknown> = {};
+        if (typeof p?.monthly_income === 'number') updates.monthly_income = p.monthly_income;
+        if (p?.currency?.trim()) updates.currency = p.currency.trim();
+        if (p?.risk_tolerance && ['conservative', 'moderate', 'aggressive'].includes(p.risk_tolerance))
+          updates.risk_tolerance = p.risk_tolerance;
+        if (Object.keys(updates).length === 0) return { success: false, message: '', error: 'Nothing to update' };
+        const { error } = await (supabase as any).from('profiles').update(updates).eq('id', userId);
+        if (error) return { success: false, message: '', error: error.message };
+        return { success: true, message: 'Profile updated.' };
+      }
+
+      default:
+        return { success: false, message: '', error: `Unknown action: ${action}` };
+    }
+  } catch (e) {
+    const err = e instanceof Error ? e.message : 'Unknown error';
+    return { success: false, message: '', error: err };
+  }
+}
+
+const AKILI_ACTION_PREFIX = 'AKILI_ACTION:';
+
+export function parseAkiliAction(reply: string): { action: AkiliAction; params: AkiliParams[keyof AkiliParams]; cleanReply: string } | null {
+  const idx = reply.indexOf(AKILI_ACTION_PREFIX);
+  if (idx === -1) return null;
+  const after = reply.slice(idx + AKILI_ACTION_PREFIX.length);
+  const end = after.indexOf('\n');
+  const line = end === -1 ? after.trim() : after.slice(0, end).trim();
+  try {
+    const json = JSON.parse(line) as { action?: string; params?: Record<string, unknown> };
+    const action = json?.action as AkiliAction | undefined;
+    const params = json?.params;
+    if (!action || typeof params !== 'object') return null;
+    const cleanReply = (reply.slice(0, idx) + (end === -1 ? '' : after.slice(end))).trim();
+    return { action, params, cleanReply };
+  } catch {
+    return null;
+  }
+}

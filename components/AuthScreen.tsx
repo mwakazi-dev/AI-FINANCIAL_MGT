@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import {
-  StyleSheet, View, Text, TextInput, Pressable,
+  StyleSheet, View, Text, TextInput, Pressable, Modal,
   ScrollView, KeyboardAvoidingView, Platform, ActivityIndicator,
 } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
+import TermsContent from '@/components/TermsContent';
 
 type Mode = 'login' | 'signup';
 
@@ -19,6 +20,8 @@ export default function AuthScreen() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [fullName, setFullName] = useState('');
+  const [agreeToTerms, setAgreeToTerms] = useState(false);
+  const [showTermsModal, setShowTermsModal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
@@ -37,6 +40,7 @@ export default function AuthScreen() {
     if (!email.trim() || !password) { setMessage({ type: 'error', text: 'Please enter email and password.' }); return; }
     if (password.length < 6) { setMessage({ type: 'error', text: 'Password must be at least 6 characters.' }); return; }
     if (password !== confirmPassword) { setMessage({ type: 'error', text: 'Passwords do not match.' }); return; }
+    if (!agreeToTerms) { setMessage({ type: 'error', text: t('terms_agree_required') }); return; }
     setLoading(true); setMessage(null);
     const { data, error } = await supabase.auth.signUp({
       email: email.trim(), password,
@@ -81,7 +85,7 @@ export default function AuthScreen() {
         <View style={[styles.tabs, { backgroundColor: colors.card, borderColor: colors.border }]}>
           {(['login', 'signup'] as Mode[]).map((m) => (
             <Pressable key={m} style={[styles.tab, mode === m && { backgroundColor: colors.tint }]}
-              onPress={() => { setMode(m); setMessage(null); }}>
+              onPress={() => { setMode(m); setMessage(null); if (m === 'signup') setAgreeToTerms(false); }}>
               <Text style={[styles.tabText, { color: mode === m ? '#fff' : colors.textSecondary }]}>
                 {m === 'login' ? t('auth_login') : t('auth_signup')}
               </Text>
@@ -132,6 +136,20 @@ export default function AuthScreen() {
                 placeholder="••••••••" placeholderTextColor={colors.textSecondary}
                 value={confirmPassword} onChangeText={(t) => { setConfirmPassword(t); clearMessage(); }}
                 secureTextEntry />
+              <View style={styles.termsRow}>
+                <Pressable onPress={() => setAgreeToTerms((v) => !v)} style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}>
+                  <View style={[styles.checkbox, { borderColor: agreeToTerms ? colors.tint : colors.border, backgroundColor: agreeToTerms ? colors.tint : 'transparent' }]}>
+                    {agreeToTerms && <Text style={styles.checkmark}>✓</Text>}
+                  </View>
+                </Pressable>
+                <Text style={[styles.termsLabel, { color: colors.text }]}>
+                  {t('agree_to_terms_1')}{' '}
+                  <Text style={{ color: colors.tint, fontWeight: '600' }} onPress={() => setShowTermsModal(true)}>
+                    {t('terms_and_conditions')}
+                  </Text>
+                  {t('agree_to_terms_2') ? ` ${t('agree_to_terms_2')}` : ''}
+                </Text>
+              </View>
               <View style={[styles.verifyNotice, { backgroundColor: colors.tintMuted }]}>
                 <Text style={[styles.verifyText, { color: colors.tint }]}>
                   📧 {t('auth_verify_body')}
@@ -161,7 +179,25 @@ export default function AuthScreen() {
             {mode === 'login' ? t('auth_signup') : t('auth_login')}
           </Text>
         </Text>
+
+        <Pressable style={styles.termsLinkWrap} onPress={() => setShowTermsModal(true)}>
+          <Text style={[styles.termsLink, { color: colors.textSecondary }]}>{t('terms_and_conditions')}</Text>
+        </Pressable>
       </ScrollView>
+
+      <Modal visible={showTermsModal} animationType="slide" presentationStyle="pageSheet">
+        <View style={[styles.modalSafe, { backgroundColor: colors.background }]}>
+          <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>{t('terms_title')}</Text>
+            <Pressable onPress={() => setShowTermsModal(false)} style={styles.modalClose}>
+              <Text style={[styles.modalCloseText, { color: colors.tint }]}>{t('close')}</Text>
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.modalScroll} showsVerticalScrollIndicator={false}>
+            <TermsContent />
+          </ScrollView>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -197,6 +233,11 @@ const styles = StyleSheet.create({
   verifyNotice: { borderRadius: 12, padding: 12, marginTop: 12 },
   verifyText: { fontSize: 13, lineHeight: 20 },
 
+  termsRow: { flexDirection: 'row', alignItems: 'flex-start', marginTop: 16, gap: 12 },
+  checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  checkmark: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  termsLabel: { flex: 1, fontSize: 14, lineHeight: 20 },
+
   primaryBtn: { borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 20 },
   primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
 
@@ -204,4 +245,13 @@ const styles = StyleSheet.create({
   forgotText: { fontSize: 14 },
 
   switchHint: { textAlign: 'center', fontSize: 14, marginTop: 8 },
+  termsLinkWrap: { alignItems: 'center', marginTop: 24, marginBottom: 16 },
+  termsLink: { fontSize: 13 },
+
+  modalSafe: { flex: 1 },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth },
+  modalTitle: { fontSize: 17, fontWeight: '600' },
+  modalClose: { padding: 8 },
+  modalCloseText: { fontSize: 16, fontWeight: '600' },
+  modalScroll: { padding: 24, paddingBottom: 48 },
 });

@@ -20,6 +20,8 @@ import { parseAddWidgetIntent, createWidget, getWidgetTitle } from '@/lib/dashbo
 import { checkAiMessageLimit, checkWidgetLimit } from '@/lib/subscription';
 import UpgradeModal from '@/components/UpgradeModal';
 import { buildFinancialContext, handleLocalQuery } from '@/lib/userContext';
+import { parseAkiliAction, executeAkiliAction } from '@/lib/akiliTools';
+import { useSubscription } from '@/contexts/SubscriptionContext';
 import {
   isBudgetCreationIntent, generateBudgetPlan,
   saveBudgetToSupabase, type PendingBudget,
@@ -86,6 +88,7 @@ export default function ChatScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const { t } = useLanguage();
+  const { isPremium } = useSubscription();
   const canPersist = !!user?.id;
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -200,7 +203,7 @@ export default function ChatScreen() {
         let ctx;
         try { ctx = await buildFinancialContext(user.id); } catch { /* ignore */ }
         const plan = await generateBudgetPlan(history, ctx?.data ?? {
-          accounts: [], budgets: [], transactions: [], profile: null, totalBalance: 0, currency: 'USD',
+          accounts: [], budgets: [], transactions: [], accountTransactions: [], profile: null, totalBalance: 0, currency: 'USD', dashboardWidgets: [],
         });
         setMessages((prev) => prev.filter((m) => m.id !== 'thinking'));
 
@@ -226,6 +229,14 @@ export default function ChatScreen() {
           } catch { /* ignore */ }
         }
         reply = localAnswer ?? (await sendChatMessage(history, systemPrompt));
+
+        const parsed = parseAkiliAction(reply);
+        if (parsed && user?.id) {
+          const result = await executeAkiliAction(user.id, parsed.action, parsed.params, { isPremium });
+          reply = parsed.cleanReply
+            ? `${parsed.cleanReply}\n\n${result.success ? '✓' : '✕'} ${result.success ? result.message : result.error}`
+            : (result.success ? `✓ ${result.message}` : `✕ ${result.error}`);
+        }
       }
 
       const assistantMsg: ChatMessageType = {

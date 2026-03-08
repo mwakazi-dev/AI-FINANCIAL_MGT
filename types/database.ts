@@ -236,6 +236,25 @@ export interface Database {
         };
         Update: Partial<Database['public']['Tables']['account_transactions']['Insert']>;
       };
+      blog_posts: {
+        Row: {
+          id: string;
+          user_id: string;
+          title: string;
+          content: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          title: string;
+          content: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['blog_posts']['Insert']>;
+      };
     };
     Views: Record<string, never>;
     Functions: Record<string, never>;
@@ -252,3 +271,4 @@ export type ChatSession = Database['public']['Tables']['chat_sessions']['Row'];
 export type ChatMessage = Database['public']['Tables']['chat_messages']['Row'];
 export type DashboardWidget = Database['public']['Tables']['dashboard_widgets']['Row'];
 export type AccountTransaction = Database['public']['Tables']['account_transactions']['Row'];
+export type BlogPost = Database['public']['Tables']['blog_posts']['Row'];

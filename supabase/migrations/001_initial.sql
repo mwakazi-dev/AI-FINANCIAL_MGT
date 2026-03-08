@@ -87,10 +87,19 @@ alter table public.chat_sessions enable row level security;
 alter table public.chat_messages enable row level security;
 alter table public.dashboard_widgets enable row level security;
 
+drop policy if exists "Users can read own profile" on public.profiles;
+drop policy if exists "Users can update own profile" on public.profiles;
+drop policy if exists "Users can insert own profile" on public.profiles;
 create policy "Users can read own profile" on public.profiles for select using (auth.uid() = id);
 create policy "Users can update own profile" on public.profiles for update using (auth.uid() = id);
 create policy "Users can insert own profile" on public.profiles for insert with check (auth.uid() = id);
 
+drop policy if exists "Users can manage own budgets" on public.budgets;
+drop policy if exists "Users can manage categories of own budgets" on public.budget_categories;
+drop policy if exists "Users can manage own transactions" on public.transactions;
+drop policy if exists "Users can manage own chat sessions" on public.chat_sessions;
+drop policy if exists "Users can manage messages in own sessions" on public.chat_messages;
+drop policy if exists "Users can manage own dashboard widgets" on public.dashboard_widgets;
 create policy "Users can manage own budgets" on public.budgets for all using (auth.uid() = user_id);
 create policy "Users can manage categories of own budgets" on public.budget_categories for all using (
   exists (select 1 from public.budgets b where b.id = budget_id and b.user_id = auth.uid())
