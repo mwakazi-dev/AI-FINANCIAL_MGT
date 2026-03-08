@@ -10,7 +10,9 @@ import { useColorScheme } from '@/components/useColorScheme';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { LanguageProvider } from '@/contexts/LanguageContext';
 import { SubscriptionProvider, useSubscription } from '@/contexts/SubscriptionContext';
+import { TourProvider, useTour } from '@/contexts/TourContext';
 import AuthScreen from '@/components/AuthScreen';
+import TourOverlay from '@/components/TourOverlay';
 
 export {
   ErrorBoundary,
@@ -45,7 +47,9 @@ export default function RootLayout() {
     <LanguageProvider>
       <AuthProvider>
         <SubscriptionProvider>
-          <RootLayoutNav />
+          <TourProvider>
+            <RootLayoutNav />
+          </TourProvider>
         </SubscriptionProvider>
       </AuthProvider>
     </LanguageProvider>
@@ -57,6 +61,7 @@ function RootLayoutNav() {
   const { session, loading } = useAuth();
   const router = useRouter();
   const { refreshSubscription } = useSubscription();
+  const { completed, tourEnabled, startTour } = useTour();
 
   const handleDeepLink = useCallback(
     async (event: { url: string }) => {
@@ -82,6 +87,13 @@ function RootLayoutNav() {
     );
   }
 
+  useEffect(() => {
+    if (!loading && session && !completed && tourEnabled) {
+      const t = setTimeout(() => startTour(), 800);
+      return () => clearTimeout(t);
+    }
+  }, [loading, session, completed, tourEnabled, startTour]);
+
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <Stack>
@@ -89,6 +101,7 @@ function RootLayoutNav() {
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
         <Stack.Screen name="terms" options={{ headerShown: false }} />
       </Stack>
+      {session && <TourOverlay />}
     </ThemeProvider>
   );
 }

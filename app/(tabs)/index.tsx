@@ -1,10 +1,11 @@
 import { useRouter, useFocusEffect } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { StyleSheet, ScrollView, Pressable, View, Text } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useTourTarget } from '@/contexts/TourContext';
 import { listWidgets, deleteWidget } from '@/lib/dashboard';
 import { useSubscription } from '@/contexts/SubscriptionContext';
 import { supabase } from '@/lib/supabase';
@@ -59,6 +60,11 @@ export default function HomeScreen() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? t('home_greeting_morning') : hour < 17 ? t('home_greeting_afternoon') : t('home_greeting_evening');
 
+  const heroRef = useRef<View>(null);
+  const avatarRef = useRef<View>(null);
+  useTourTarget('home', heroRef as any);
+  useTourTarget('settings', avatarRef as any);
+
   return (
     <ScrollView
       style={[styles.scroll, { backgroundColor: colors.background }]}
@@ -81,6 +87,7 @@ export default function HomeScreen() {
           </View>
         </View>
         <Pressable
+          ref={avatarRef}
           style={[styles.avatarBtn, { backgroundColor: colors.tint }]}
           onPress={() => router.push('/modal')}>
           <Text style={styles.avatarText}>
@@ -90,7 +97,7 @@ export default function HomeScreen() {
       </View>
 
       {/* ── Hero balance card ── */}
-      <View style={[styles.heroCard, { backgroundColor: colors.hero }]}>
+      <View ref={heroRef} style={[styles.heroCard, { backgroundColor: colors.hero }]}>
         <Text style={[styles.heroLabel, { color: colors.heroText, opacity: 0.75 }]}>{t('home_total_balance')}</Text>
         <Text style={[styles.heroAmount, { color: colors.heroText }]} numberOfLines={1} ellipsizeMode="tail">
           {currency} {totalBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}

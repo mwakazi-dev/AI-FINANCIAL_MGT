@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   StyleSheet, ScrollView, Pressable, TextInput,
   ActivityIndicator, Alert, View, Text, Modal, SafeAreaView,
@@ -8,6 +8,7 @@ import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useTourTarget } from '@/contexts/TourContext';
 import { supabase } from '@/lib/supabase';
 import { getBudgetInsights, type BudgetInsight } from '@/lib/ai';
 import { checkBudgetLimit } from '@/lib/subscription';
@@ -125,6 +126,9 @@ export default function BudgetScreen() {
   const remaining = totalPlanned - totalSpent;
   const spentPercent = totalPlanned > 0 ? Math.min(totalSpent / totalPlanned, 1) : 0;
 
+  const tourRef = useRef<View>(null);
+  useTourTarget('budget', tourRef as any);
+
   if (loading) return (
     <View style={[styles.centered, { backgroundColor: colors.background }]}>
       <ActivityIndicator size="large" color={colors.tint} />
@@ -132,7 +136,7 @@ export default function BudgetScreen() {
   );
 
   return (
-    <View style={styles.container}>
+    <View ref={tourRef} style={styles.container}>
     <ScrollView style={[styles.scroll, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 

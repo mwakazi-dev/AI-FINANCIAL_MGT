@@ -14,6 +14,7 @@ import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useTourTarget } from '@/contexts/TourContext';
 import { supabase } from '@/lib/supabase';
 import { sendChatMessage } from '@/lib/ai';
 import { parseAddWidgetIntent, createWidget, getWidgetTitle } from '@/lib/dashboard';
@@ -289,8 +290,11 @@ export default function ChatScreen() {
   const hasSession = !!currentSessionId;
   const isIdle = !hasSession || messages.length === 0;
 
+  const tourRef = useRef<View>(null);
+  useTourTarget('akili', tourRef as any);
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+    <SafeAreaView ref={tourRef as any} style={[styles.safe, { backgroundColor: colors.background }]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={0}>
 

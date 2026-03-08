@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   StyleSheet, ScrollView, View, Text, Pressable,
   TextInput, Alert, ActivityIndicator, Modal, SafeAreaView,
   FlatList,
 } from 'react-native';
+import { useTourTarget } from '@/contexts/TourContext';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
@@ -67,6 +68,9 @@ export default function AccountsScreen() {
   const [txToAccountId, setTxToAccountId] = useState<string | null>(null);
   const [savingTx, setSavingTx] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
+
+  const tourRef = useRef<View>(null);
+  useTourTarget('accounts', tourRef as any);
 
   const loadAccounts = useCallback(async (): Promise<BankAccount[]> => {
     if (!user?.id) { setAccounts([]); setLoading(false); return []; }
@@ -252,7 +256,7 @@ export default function AccountsScreen() {
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
+    <View ref={tourRef} style={[styles.container, { backgroundColor: colors.background }]}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 
         <View style={styles.pageHeader}>

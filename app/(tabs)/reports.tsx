@@ -1,17 +1,19 @@
 /**
  * Reports: dashboard with charts, graphs, and import/export.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   StyleSheet, ScrollView, View, Text, Pressable, ActivityIndicator,
-  Alert, Share, Dimensions,
+  Alert, Share,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { useTourTarget } from '@/contexts/TourContext';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
+import PieChartView from '@/components/PieChartView';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
@@ -20,7 +22,6 @@ import { checkTransactionLimit } from '@/lib/subscription';
 import type { BankAccount } from '@/types/database';
 
 const CHART_COLORS = ['#0D9488', '#7C3AED', '#2563EB', '#D97706', '#059669', '#DC2626', '#4F46E5', '#0891B2'];
-const screenWidth = Dimensions.get('window').width - 48;
 
 export default function ReportsScreen() {
   const colorScheme = useColorScheme();
@@ -185,6 +186,9 @@ export default function ReportsScreen() {
     }
   };
 
+  const tourRef = useRef<View>(null);
+  useTourTarget('reports', tourRef as any);
+
   if (loading) {
     return (
       <View style={[styles.centered, { backgroundColor: colors.background }]}>
@@ -195,97 +199,52 @@ export default function ReportsScreen() {
   }
 
   const totalBalance = accounts.reduce((s, a) => s + a.balance, 0);
-  const pieData = categoryData.map((c, i) => ({ name: c.name, population: c.spent, color: CHART_COLORS[i % CHART_COLORS.length], legendFontColor: colors.text }));
 
   return (
+    <View ref={tourRef} style={styles.container}>
     <ScrollView style={[styles.scroll, { backgroundColor: colors.background }]} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <Text style={[styles.title, { color: colors.text }]}>{t('reports_title')}</Text>
       <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{t('reports_subtitle')}</Text>
 
-      {/* Chart: Spending by category (Pie) */}
+      {/* Spending by category – pie chart + legend */}
       {categoryData.length > 0 && (
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.text }]}>{t('reports_spending_by_category')}</Text>
           <View style={styles.chartWrap}>
-            {(() => {
-              try {
-                const { PieChart } = require('react-native-chart-kit');
-                return (
-                  <PieChart
-                    data={pieData}
-                    width={screenWidth}
-                    height={200}
-                    chartConfig={{ color: (opacity: number) => `rgba(13, 148, 136, ${opacity})`, labelColor: () => colors.textSecondary }}
-                    accessor="population"
-                    backgroundColor="transparent"
-                    paddingLeft="0"
-                    absolute
-                  />
-                );
-              } catch {
-                return (
-                  <View style={styles.barList}>
-                    {categoryData.map((c, i) => (
-                      <View key={c.name} style={[styles.barRow, { borderBottomColor: colors.border }]}>
-                        <View style={[styles.barDot, { backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }]} />
-                        <Text style={[styles.barLabel, { color: colors.text }]}>{c.name}</Text>
-                        <Text style={[styles.barValue, { color: colors.text }]}>{currency} {c.spent.toLocaleString()}</Text>
-                      </View>
-                    ))}
-                  </View>
-                );
-              }
-            })()}
+            <PieChartView
+              data={categoryData.map((c, i) => ({
+                value: c.spent,
+                color: CHART_COLORS[i % CHART_COLORS.length],
+              }))}
+              size={160}
+            />
+            <View style={[styles.barList, { marginTop: 12 }]}>
+              {categoryData.map((c, i) => (
+                <View key={c.name} style={[styles.barRow, { borderBottomColor: colors.border }]}>
+                  <View style={[styles.barDot, { backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }]} />
+                  <Text style={[styles.barLabel, { color: colors.text }]}>{c.name}</Text>
+                  <Text style={[styles.barValue, { color: colors.text }]}>{currency} {c.spent.toLocaleString()}</Text>
+                </View>
+              ))}
+            </View>
           </View>
         </View>
       )}
 
-      {/* Chart: Income vs Expense (Bar) */}
+      {/* Income vs expense by month */}
       {incomeVsExpense.length > 0 && (
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.text }]}>{t('reports_income_vs_expense')}</Text>
           <View style={styles.chartWrap}>
-            {(() => {
-              try {
-                const { BarChart } = require('react-native-chart-kit');
-                const barData = {
-                  labels: incomeVsExpense.map((d) => d.month),
-                  datasets: [
-                    { data: incomeVsExpense.map((d) => d.income), color: () => '#059669' },
-                    { data: incomeVsExpense.map((d) => d.expense), color: () => '#DC2626' },
-                  ],
-                  legend: [t('reports_income'), t('reports_expense')],
-                };
-                return (
-                  <BarChart
-                    data={barData}
-                    width={screenWidth}
-                    height={220}
-                    chartConfig={{
-                      backgroundColor: 'transparent',
-                      decimalPlaces: 0,
-                      color: (opacity: number) => `rgba(13, 148, 136, ${opacity})`,
-                      labelColor: () => colors.textSecondary,
-                    }}
-                    style={{ borderRadius: 8 }}
-                    showValuesOnTopOfBars
-                    withInnerLines={false}
-                  />
-                );
-              } catch {
-                return (
-                  <View style={styles.barList}>
-                    {incomeVsExpense.map((d) => (
-                      <View key={d.month} style={[styles.barRow, { borderBottomColor: colors.border }]}>
-                        <Text style={[styles.barLabel, { color: colors.text }]}>{d.month}</Text>
-                        <Text style={[styles.barValue, { color: colors.positive }]}>{currency} {d.income.toLocaleString()}</Text>
-                        <Text style={[styles.barValue, { color: colors.negative }]}>{currency} {d.expense.toLocaleString()}</Text>
-                      </View>
-                    ))}
-                  </View>
-                );
-              }
-            })()}
+            <View style={styles.barList}>
+              {incomeVsExpense.map((d) => (
+                <View key={d.month} style={[styles.barRow, { borderBottomColor: colors.border }]}>
+                  <Text style={[styles.barLabel, { color: colors.text }]}>{d.month}</Text>
+                  <Text style={[styles.barValue, { color: colors.positive }]}>{currency} {d.income.toLocaleString()}</Text>
+                  <Text style={[styles.barValue, { color: colors.negative }]}>{currency} {d.expense.toLocaleString()}</Text>
+                </View>
+              ))}
+            </View>
           </View>
         </View>
       )}
@@ -336,6 +295,7 @@ export default function ReportsScreen() {
 
       <View style={{ height: 40 }} />
     </ScrollView>
+    </View>
   );
 }
 
@@ -359,6 +319,7 @@ function parseCsvLine(line: string): string[] {
 }
 
 const styles = StyleSheet.create({
+  container: { flex: 1 },
   scroll: { flex: 1 },
   content: { padding: 24, paddingTop: 16 },
   centered: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12 },

@@ -1,8 +1,9 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
+import { useTour } from '@/contexts/TourContext';
 import {
   StyleSheet, TextInput, Pressable, Alert, Modal,
-  FlatList, SafeAreaView, ScrollView, View, Text,
+  FlatList, SafeAreaView, ScrollView, View, Text, Switch,
 } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
@@ -41,6 +42,7 @@ export default function ModalScreen() {
   const { user, profile, refreshProfile, signOut } = useAuth();
   const { t, lang, setLang } = useLanguage();
   const router = useRouter();
+  const { tourEnabled, setTourEnabled, resetTour } = useTour();
 
   const [income, setIncome] = useState(String(profile?.monthly_income ?? ''));
   const [currency, setCurrency] = useState(profile?.currency ?? 'USD');
@@ -199,6 +201,42 @@ export default function ModalScreen() {
           onPress={save} disabled={saving}>
           <Text style={styles.saveBtnText}>{saving ? t('saving') : t('save')}</Text>
         </Pressable>
+
+        {/* Tour guide */}
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
+          {t('tour_help_section')}
+        </Text>
+        <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={[styles.settingsRow, { borderBottomColor: colors.border }]}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>👋</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('tour_enable_label')}</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>{t('tour_enable_hint')}</Text>
+              </View>
+            </View>
+            <Switch
+              value={tourEnabled}
+              onValueChange={setTourEnabled}
+              trackColor={{ false: colors.border, true: (colors.tint ?? '#0D9488') + '80' }}
+              thumbColor={tourEnabled ? (colors.tint ?? '#0D9488') : colors.textSecondary}
+            />
+          </View>
+          <Pressable
+            style={[styles.settingsRow, { borderBottomWidth: 0 }]}
+            onPress={() => { router.back(); setTimeout(() => resetTour(), 400); }}
+          >
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>▶</Text>
+              </View>
+              <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('tour_app_tour')}</Text>
+            </View>
+            <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
+          </Pressable>
+        </View>
 
         {/* Legal */}
         <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
