@@ -39,6 +39,7 @@ export type ProfileData = {
   full_name: string | null;
   monthly_income: number | null;
   currency: string;
+  country: string | null;
   risk_tolerance: string | null;
   subscription_tier: 'free' | 'premium';
   subscription_interval: string | null;
@@ -81,7 +82,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
       .limit(5),
     supabase
       .from('profiles')
-      .select('full_name, monthly_income, currency, risk_tolerance, subscription_tier, subscription_interval')
+      .select('full_name, monthly_income, currency, country, risk_tolerance, subscription_tier, subscription_interval')
       .eq('id', userId)
       .single(),
     supabase
@@ -110,6 +111,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
     full_name: string | null;
     monthly_income: number | null;
     currency: string;
+    country: string | null;
     risk_tolerance: string | null;
     subscription_tier: string;
     subscription_interval: string | null;
@@ -119,6 +121,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
         full_name: profileRow.full_name,
         monthly_income: profileRow.monthly_income,
         currency: profileRow.currency,
+        country: profileRow.country ?? null,
         risk_tolerance: profileRow.risk_tolerance,
         subscription_tier: profileRow.subscription_tier === 'premium' ? 'premium' : 'free',
         subscription_interval: profileRow.subscription_interval ?? null,
@@ -244,6 +247,7 @@ ${accountsSection}
 === PROFILE ===
 Monthly income: ${currency} ${Number(profile?.monthly_income ?? 0).toLocaleString()}
 Currency: ${currency}
+Country: ${profile?.country ?? 'not set'}
 Risk tolerance: ${profile?.risk_tolerance ?? 'not set'}
 
 === BUDGETS ===
@@ -261,6 +265,7 @@ ${widgetsSection}
 Rules:
 - Answer using the REAL data above. If something is "(none)" or empty, tell the user and point them to the right tab (Accounts, Budget, Settings, Invest).
 - Use the user's currency (${currency}) in all amounts.
+- If the user has set a country, tailor financial advice to that country's tax rules, banking system, regulations, and local economic context. Reference local institutions, tax brackets, and financial products when relevant.
 - Be concise and friendly. You can suggest adding a widget, creating a budget, or upgrading to Premium when relevant.
 
 === ACTIONS YOU CAN PERFORM (CRUD) ===
@@ -286,7 +291,7 @@ Valid actions (use account_name or budget_name when you don't have id):
 - delete_budget: {"action":"delete_budget","params":{"budget_name":"..."}}
 - add_widget: {"action":"add_widget","params":{"kind":"spending_by_category|budget_progress|income_vs_expense|recent_transactions"}}
 - delete_widget: {"action":"delete_widget","params":{"kind":"..."}}
-- update_profile: {"action":"update_profile","params":{"monthly_income":5000,"currency":"KES","risk_tolerance":"moderate"}}
+- update_profile: {"action":"update_profile","params":{"monthly_income":5000,"currency":"KES","risk_tolerance":"moderate","country":"KE"}}
 
 Respect free-tier limits (2 accounts, 1 budget, 30 transactions/month, 1 widget). If at limit, do not output AKILI_ACTION; instead tell the user to upgrade.`;
 

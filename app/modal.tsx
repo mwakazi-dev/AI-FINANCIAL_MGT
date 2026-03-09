@@ -13,6 +13,63 @@ import { useSubscription } from '@/contexts/SubscriptionContext';
 import UpgradeModal from '@/components/UpgradeModal';
 import { supabase } from '@/lib/supabase';
 
+const COUNTRIES = [
+  { code: 'KE', name: 'Kenya', flag: '🇰🇪' },
+  { code: 'US', name: 'United States', flag: '🇺🇸' },
+  { code: 'GB', name: 'United Kingdom', flag: '🇬🇧' },
+  { code: 'UG', name: 'Uganda', flag: '🇺🇬' },
+  { code: 'TZ', name: 'Tanzania', flag: '🇹🇿' },
+  { code: 'NG', name: 'Nigeria', flag: '🇳🇬' },
+  { code: 'GH', name: 'Ghana', flag: '🇬🇭' },
+  { code: 'ZA', name: 'South Africa', flag: '🇿🇦' },
+  { code: 'EG', name: 'Egypt', flag: '🇪🇬' },
+  { code: 'ET', name: 'Ethiopia', flag: '🇪🇹' },
+  { code: 'RW', name: 'Rwanda', flag: '🇷🇼' },
+  { code: 'CD', name: 'DR Congo', flag: '🇨🇩' },
+  { code: 'CM', name: 'Cameroon', flag: '🇨🇲' },
+  { code: 'CI', name: "Côte d'Ivoire", flag: '🇨🇮' },
+  { code: 'SN', name: 'Senegal', flag: '🇸🇳' },
+  { code: 'MA', name: 'Morocco', flag: '🇲🇦' },
+  { code: 'TN', name: 'Tunisia', flag: '🇹🇳' },
+  { code: 'DZ', name: 'Algeria', flag: '🇩🇿' },
+  { code: 'MZ', name: 'Mozambique', flag: '🇲🇿' },
+  { code: 'ZM', name: 'Zambia', flag: '🇿🇲' },
+  { code: 'ZW', name: 'Zimbabwe', flag: '🇿🇼' },
+  { code: 'BW', name: 'Botswana', flag: '🇧🇼' },
+  { code: 'MW', name: 'Malawi', flag: '🇲🇼' },
+  { code: 'AO', name: 'Angola', flag: '🇦🇴' },
+  { code: 'IN', name: 'India', flag: '🇮🇳' },
+  { code: 'AE', name: 'United Arab Emirates', flag: '🇦🇪' },
+  { code: 'SA', name: 'Saudi Arabia', flag: '🇸🇦' },
+  { code: 'JP', name: 'Japan', flag: '🇯🇵' },
+  { code: 'CN', name: 'China', flag: '🇨🇳' },
+  { code: 'CA', name: 'Canada', flag: '🇨🇦' },
+  { code: 'AU', name: 'Australia', flag: '🇦🇺' },
+  { code: 'BR', name: 'Brazil', flag: '🇧🇷' },
+  { code: 'DE', name: 'Germany', flag: '🇩🇪' },
+  { code: 'FR', name: 'France', flag: '🇫🇷' },
+  { code: 'IT', name: 'Italy', flag: '🇮🇹' },
+  { code: 'ES', name: 'Spain', flag: '🇪🇸' },
+  { code: 'PT', name: 'Portugal', flag: '🇵🇹' },
+  { code: 'NL', name: 'Netherlands', flag: '🇳🇱' },
+  { code: 'SE', name: 'Sweden', flag: '🇸🇪' },
+  { code: 'CH', name: 'Switzerland', flag: '🇨🇭' },
+  { code: 'SG', name: 'Singapore', flag: '🇸🇬' },
+  { code: 'PH', name: 'Philippines', flag: '🇵🇭' },
+  { code: 'MX', name: 'Mexico', flag: '🇲🇽' },
+  { code: 'CO', name: 'Colombia', flag: '🇨🇴' },
+  { code: 'AR', name: 'Argentina', flag: '🇦🇷' },
+  { code: 'PK', name: 'Pakistan', flag: '🇵🇰' },
+  { code: 'BD', name: 'Bangladesh', flag: '🇧🇩' },
+  { code: 'ID', name: 'Indonesia', flag: '🇮🇩' },
+  { code: 'MY', name: 'Malaysia', flag: '🇲🇾' },
+  { code: 'TH', name: 'Thailand', flag: '🇹🇭' },
+  { code: 'KR', name: 'South Korea', flag: '🇰🇷' },
+  { code: 'PL', name: 'Poland', flag: '🇵🇱' },
+  { code: 'TR', name: 'Turkey', flag: '🇹🇷' },
+  { code: 'NZ', name: 'New Zealand', flag: '🇳🇿' },
+];
+
 const CURRENCIES = [
   { code: 'KES', symbol: 'KSh', name: 'Kenyan Shilling',       flag: '🇰🇪' },
   { code: 'USD', symbol: '$',   name: 'US Dollar',             flag: '🇺🇸' },
@@ -46,10 +103,13 @@ export default function ModalScreen() {
 
   const [income, setIncome] = useState(String(profile?.monthly_income ?? ''));
   const [currency, setCurrency] = useState(profile?.currency ?? 'USD');
+  const [country, setCountry] = useState(profile?.country ?? '');
   const [saving, setSaving] = useState(false);
   const [currencyPickerVisible, setCurrencyPickerVisible] = useState(false);
+  const [countryPickerVisible, setCountryPickerVisible] = useState(false);
   const [langPickerVisible, setLangPickerVisible] = useState(false);
   const [search, setSearch] = useState('');
+  const [countrySearch, setCountrySearch] = useState('');
   const { isPremium, interval } = useSubscription();
   const planLabel = isPremium
     ? interval === 'annually' ? 'Premium Yearly' : 'Premium Monthly'
@@ -61,6 +121,11 @@ export default function ModalScreen() {
     (c) => c.code.toLowerCase().includes(search.toLowerCase()) ||
            c.name.toLowerCase().includes(search.toLowerCase())
   );
+  const selectedCountry = COUNTRIES.find((c) => c.code === country);
+  const filteredCountries = COUNTRIES.filter(
+    (c) => c.code.toLowerCase().includes(countrySearch.toLowerCase()) ||
+           c.name.toLowerCase().includes(countrySearch.toLowerCase())
+  );
   const selectedLang = LANGUAGES.find((l) => l.code === lang);
 
   const save = async () => {
@@ -68,7 +133,7 @@ export default function ModalScreen() {
     setSaving(true);
     const num = parseFloat(income);
     const { error } = await (supabase.from('profiles') as any)
-      .update({ monthly_income: isNaN(num) ? 0 : num, currency: currency.trim() || 'USD' })
+      .update({ monthly_income: isNaN(num) ? 0 : num, currency: currency.trim() || 'USD', country: country || null })
       .eq('id', user.id);
     setSaving(false);
     if (error) Alert.alert(t('error'), error.message);
@@ -175,7 +240,7 @@ export default function ModalScreen() {
           </Pressable>
 
           {/* Language */}
-          <Pressable style={styles.settingsRow} onPress={() => setLangPickerVisible(true)}>
+          <Pressable style={[styles.settingsRow, { borderBottomColor: colors.border }]} onPress={() => setLangPickerVisible(true)}>
             <View style={styles.settingsRowLeft}>
               <View style={[styles.settingsIcon, { backgroundColor: colors.accentMuted ?? colors.tintMuted }]}>
                 <Text style={styles.settingsEmoji}>🌍</Text>
@@ -190,6 +255,29 @@ export default function ModalScreen() {
             <View style={styles.settingsChevronRow}>
               <Text style={[styles.settingsCurrencyCode, { color: colors.tint }]}>
                 {lang.toUpperCase()}
+              </Text>
+              <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
+            </View>
+          </Pressable>
+
+          {/* Country */}
+          <Pressable
+            style={[styles.settingsRow, { borderBottomWidth: 0 }]}
+            onPress={() => { setCountrySearch(''); setCountryPickerVisible(true); }}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>📍</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('country')}</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>
+                  {selectedCountry ? `${selectedCountry.flag} ${selectedCountry.name}` : t('country_hint')}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.settingsChevronRow}>
+              <Text style={[styles.settingsCurrencyCode, { color: colors.tint }]}>
+                {selectedCountry?.code ?? '—'}
               </Text>
               <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
             </View>
@@ -343,6 +431,44 @@ export default function ModalScreen() {
                       <Text style={styles.langCheckText}>✓</Text>
                     </View>
                   )}
+                </Pressable>
+              );
+            }}
+          />
+        </SafeAreaView>
+      </Modal>
+
+      {/* ── Country picker modal ── */}
+      <Modal visible={countryPickerVisible} animationType="slide" presentationStyle="pageSheet"
+        onRequestClose={() => setCountryPickerVisible(false)}>
+        <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
+          <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
+            <Text style={[styles.pickerTitle, { color: colors.text }]}>{t('country')}</Text>
+            <Pressable onPress={() => setCountryPickerVisible(false)}>
+              <Text style={[styles.pickerDone, { color: colors.tint }]}>{t('done')}</Text>
+            </Pressable>
+          </View>
+          <View style={{ padding: 16 }}>
+            <TextInput
+              style={[styles.searchInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder={t('search')} placeholderTextColor={colors.textSecondary}
+              value={countrySearch} onChangeText={setCountrySearch} autoFocus
+            />
+          </View>
+          <FlatList data={filteredCountries} keyExtractor={(i) => i.code} keyboardShouldPersistTaps="handled"
+            renderItem={({ item }) => {
+              const sel = item.code === country;
+              return (
+                <Pressable
+                  style={[styles.currencyRow, { borderBottomColor: colors.border },
+                    sel && { backgroundColor: colors.tint + '12' }]}
+                  onPress={() => { setCountry(item.code); setCountryPickerVisible(false); }}>
+                  <Text style={styles.currencyFlag}>{item.flag}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.currencyCode, { color: colors.text }]}>{item.name}</Text>
+                    <Text style={[styles.currencyName, { color: colors.textSecondary }]}>{item.code}</Text>
+                  </View>
+                  {sel && <Text style={[styles.currencyCheck, { color: colors.tint }]}>✓</Text>}
                 </Pressable>
               );
             }}

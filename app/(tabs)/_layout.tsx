@@ -1,138 +1,93 @@
-import React from 'react';
 import { SymbolView } from 'expo-symbols';
 import { Tabs } from 'expo-router';
 import { useColorScheme } from '@/components/useColorScheme';
 import { useClientOnlyValue } from '@/components/useClientOnlyValue';
 import Colors from '@/constants/Colors';
+import { useLanguage } from '@/contexts/LanguageContext';
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
+  const { t } = useLanguage();
 
   return (
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: colors.tint,
         tabBarInactiveTintColor: colors.tabIconDefault,
-        tabBarStyle: {
-          backgroundColor: colors.card,
-          borderTopColor: colors.border,
-        },
+        tabBarStyle: { backgroundColor: colors.card },
         headerStyle: { backgroundColor: colors.background },
         headerTintColor: colors.text,
         headerShown: useClientOnlyValue(false, true),
-      }}>
+      }}
+    >
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Home',
+          title: t('tab_home'),
           tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{ ios: 'house.fill', android: 'home', web: 'house' }}
-              tintColor={color}
-              size={24}
-            />
+            <SymbolView name={{ ios: 'house.fill', android: 'home', web: 'house' }} tintColor={color} size={24} />
           ),
         }}
       />
       <Tabs.Screen
         name="budget"
         options={{
-          title: 'Budget',
+          title: t('tab_budget'),
           tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{ ios: 'chart.pie.fill', android: 'pie_chart', web: 'dashboard' }}
-              tintColor={color}
-              size={24}
-            />
+            <SymbolView name={{ ios: 'chart.pie.fill', android: 'pie_chart', web: 'dashboard' }} tintColor={color} size={24} />
           ),
         }}
       />
       <Tabs.Screen
         name="invest"
         options={{
-          title: 'Invest',
+          title: t('tab_invest'),
           tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{ ios: 'chart.line.uptrend.xyaxis', android: 'trending_up', web: 'dashboard' }}
-              tintColor={color}
-              size={24}
-            />
+            <SymbolView name={{ ios: 'chart.line.uptrend.xyaxis', android: 'trending_up', web: 'trending_up' }} tintColor={color} size={24} />
           ),
         }}
       />
       <Tabs.Screen
         name="accounts"
         options={{
-          title: 'Accounts',
+          title: t('tab_accounts'),
           tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{ ios: 'creditcard.fill', android: 'account_balance', web: 'account_balance' }}
-              tintColor={color}
-              size={24}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="reports"
-        options={{
-          title: 'Reports',
-          tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{ ios: 'chart.bar.doc.horizontal', android: 'assessment', web: 'assessment' }}
-              tintColor={color}
-              size={24}
-            />
+            <SymbolView name={{ ios: 'creditcard.fill', android: 'account_balance', web: 'account_balance' }} tintColor={color} size={24} />
           ),
         }}
       />
       <Tabs.Screen
         name="blogs"
         options={{
-          title: 'Blogs',
+          title: t('tab_blogs'),
           tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{ ios: 'book.closed.fill', android: 'menu_book', web: 'menu_book' }}
-              tintColor={color}
-              size={24}
-            />
+            <SymbolView name={{ ios: 'book.closed.fill', android: 'menu_book', web: 'menu_book' }} tintColor={color} size={24} />
           ),
         }}
       />
       <Tabs.Screen
         name="library"
         options={{
-          title: 'Library',
+          title: t('tab_library'),
           tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{ ios: 'books.vertical.fill', android: 'menu_book', web: 'library_books' }}
-              tintColor={color}
-              size={24}
-            />
+            <SymbolView name={{ ios: 'books.vertical.fill', android: 'local_library', web: 'local_library' }} tintColor={color} size={24} />
           ),
         }}
       />
       <Tabs.Screen
         name="chat"
         options={{
-          title: 'Akili',
+          title: t('tab_akili'),
           headerShown: false,
           tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
-              tintColor={color}
-              size={24}
-            />
+            <SymbolView name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }} tintColor={color} size={24} />
           ),
         }}
       />
-      <Tabs.Screen
-        name="two"
-        options={{
-          href: null,
-        }}
-      />
+      <Tabs.Screen name="reports" options={{ href: null }} />
+      <Tabs.Screen name="more" options={{ href: null }} />
+      <Tabs.Screen name="two" options={{ href: null }} />
     </Tabs>
   );
 }
