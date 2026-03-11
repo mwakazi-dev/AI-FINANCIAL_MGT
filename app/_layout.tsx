@@ -8,7 +8,7 @@ import 'react-native-reanimated';
 
 import { useColorScheme } from '@/components/useColorScheme';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
-import { LanguageProvider } from '@/contexts/LanguageContext';
+import { LanguageProvider, useLanguage } from '@/contexts/LanguageContext';
 import { SubscriptionProvider, useSubscription } from '@/contexts/SubscriptionContext';
 import { TourProvider, useTour } from '@/contexts/TourContext';
 import AuthScreen from '@/components/AuthScreen';
@@ -60,6 +60,7 @@ function RootLayoutNav() {
   const colorScheme = useColorScheme();
   const { session, loading } = useAuth();
   const router = useRouter();
+  const { t } = useLanguage();
   const { refreshSubscription } = useSubscription();
   const { completed, tourEnabled, startTour } = useTour();
 
@@ -98,7 +99,7 @@ function RootLayoutNav() {
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <Stack>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="modal" options={{ title: t('settings'), presentation: 'modal' }} />
         <Stack.Screen name="terms" options={{ headerShown: false }} />
       </Stack>
       {session && <TourOverlay />}
