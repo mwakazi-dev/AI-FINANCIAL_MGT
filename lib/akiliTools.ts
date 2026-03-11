@@ -13,6 +13,20 @@ import { addAccountTransaction, type TransactionType } from '@/lib/accountTransa
 import { createWidget, deleteWidget, listWidgets, type WidgetKind } from '@/lib/dashboard';
 import { saveBudgetToSupabase } from '@/lib/budgetAgent';
 import type { AIBudget } from '@/lib/budgetAgent';
+import {
+  createGoal,
+  updateGoal,
+  completeGoal,
+  deleteGoal,
+  getGoalByIdOrTitle,
+  periodValueYearly,
+  periodValueQuarterly,
+  periodValueMonthly,
+  periodValueWeekly,
+  periodValueDaily,
+  type GoalPeriodType,
+  type GoalCategory,
+} from '@/lib/goals';
 
 export type AkiliAction =
   | 'create_account'
@@ -25,7 +39,11 @@ export type AkiliAction =
   | 'delete_budget'
   | 'add_widget'
   | 'delete_widget'
-  | 'update_profile';
+  | 'update_profile'
+  | 'create_goal'
+  | 'update_goal'
+  | 'complete_goal'
+  | 'delete_goal';
 
 export type AkiliParams = {
   create_account?: { name: string; account_type?: string; balance?: number; currency?: string };
@@ -51,7 +69,19 @@ export type AkiliParams = {
   delete_budget?: { budget_id?: string; budget_name?: string };
   add_widget?: { kind: WidgetKind; config?: Record<string, unknown> };
   delete_widget?: { widget_id?: string; kind?: string };
-  update_profile?: { monthly_income?: number; currency?: string; risk_tolerance?: 'conservative' | 'moderate' | 'aggressive' };
+  update_profile?: { monthly_income?: number; currency?: string; risk_tolerance?: 'conservative' | 'moderate' | 'aggressive'; country?: string };
+  create_goal?: {
+    title: string;
+    description?: string;
+    period_type: GoalPeriodType;
+    period_value?: string;
+    category?: GoalCategory;
+    target_amount?: number;
+    currency?: string;
+  };
+  update_goal?: { goal_id?: string; goal_title?: string; title?: string; description?: string; target_amount?: number; currency?: string };
+  complete_goal?: { goal_id?: string; goal_title?: string };
+  delete_goal?: { goal_id?: string; goal_title?: string };
 };
 
 export interface AkiliActionResult {
@@ -269,10 +299,70 @@ export async function executeAkiliAction(
         if (p?.currency?.trim()) updates.currency = p.currency.trim();
         if (p?.risk_tolerance && ['conservative', 'moderate', 'aggressive'].includes(p.risk_tolerance))
           updates.risk_tolerance = p.risk_tolerance;
+        if (p?.country?.trim()) updates.country = p.country.trim();
         if (Object.keys(updates).length === 0) return { success: false, message: '', error: 'Nothing to update' };
         const { error } = await (supabase as any).from('profiles').update(updates).eq('id', userId);
         if (error) return { success: false, message: '', error: error.message };
         return { success: true, message: 'Profile updated.' };
+      }
+
+      case 'create_goal': {
+        const p = params as AkiliParams['create_goal'];
+        if (!p?.title?.trim()) return { success: false, message: '', error: 'Goal title is required' };
+        const periodType = (p.period_type ?? 'yearly') as GoalPeriodType;
+        let periodValue = p.period_value?.trim();
+        if (!periodValue) {
+          if (periodType === 'yearly') periodValue = periodValueYearly();
+          else if (periodType === 'quarterly') periodValue = periodValueQuarterly();
+          else if (periodType === 'monthly') periodValue = periodValueMonthly();
+          else if (periodType === 'weekly') periodValue = periodValueWeekly();
+          else periodValue = periodValueDaily();
+        }
+        const category = p.category && ['financial', 'health', 'personal', 'career', 'learning', 'other'].includes(p.category) ? p.category : null;
+        const { goal, error } = await createGoal(userId, {
+          title: p.title.trim(),
+          description: p.description?.trim() || null,
+          period_type: periodType,
+          period_value: periodValue,
+          category: category as GoalCategory | null,
+          target_amount: typeof p.target_amount === 'number' ? p.target_amount : null,
+          currency: p.currency?.trim() || null,
+        });
+        if (error) return { success: false, message: '', error };
+        return { success: true, message: `Goal "${goal!.title}" added for ${periodType} ${periodValue}.` };
+      }
+
+      case 'update_goal': {
+        const p = params as AkiliParams['update_goal'];
+        const goal = await getGoalByIdOrTitle(userId, p?.goal_id, p?.goal_title);
+        if (!goal) return { success: false, message: '', error: 'Goal not found' };
+        const updates: Partial<{ title: string; description: string | null; target_amount: number | null; currency: string | null }> = {};
+        if (p?.title?.trim()) updates.title = p.title.trim();
+        if (p?.description !== undefined) updates.description = p.description?.trim() || null;
+        if (typeof p?.target_amount === 'number') updates.target_amount = p.target_amount;
+        if (p?.currency !== undefined) updates.currency = p.currency?.trim() || null;
+        if (Object.keys(updates).length === 0) return { success: false, message: '', error: 'Nothing to update' };
+        const { error } = await updateGoal(userId, goal.id, updates);
+        if (error) return { success: false, message: '', error };
+        return { success: true, message: `Goal "${goal.title}" updated.` };
+      }
+
+      case 'complete_goal': {
+        const p = params as AkiliParams['complete_goal'];
+        const goal = await getGoalByIdOrTitle(userId, p?.goal_id, p?.goal_title);
+        if (!goal) return { success: false, message: '', error: 'Goal not found' };
+        const { success, error } = await completeGoal(userId, goal.id);
+        if (!success) return { success: false, message: '', error: error ?? 'Failed' };
+        return { success: true, message: `Congrats! Goal "${goal.title}" marked complete. 🎉` };
+      }
+
+      case 'delete_goal': {
+        const p = params as AkiliParams['delete_goal'];
+        const goal = await getGoalByIdOrTitle(userId, p?.goal_id, p?.goal_title);
+        if (!goal) return { success: false, message: '', error: 'Goal not found' };
+        const { success, error } = await deleteGoal(userId, goal.id);
+        if (!success) return { success: false, message: '', error: error ?? 'Failed' };
+        return { success: true, message: `Goal "${goal.title}" deleted.` };
       }
 
       default:

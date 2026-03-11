@@ -1,0 +1,469 @@
+/**
+ * Goals: yearly, quarterly, weekly. Add, complete, update, delete.
+ * Akili can also create and manage goals from chat.
+ */
+import React, { useCallback, useState } from 'react';
+import { useRouter, useFocusEffect } from 'expo-router';
+import {
+  StyleSheet, ScrollView, View, Text, Pressable, Modal, TextInput,
+  SafeAreaView, Alert, ActivityIndicator, RefreshControl,
+} from 'react-native';
+import { useColorScheme } from '@/components/useColorScheme';
+import Colors from '@/constants/Colors';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { SymbolView } from 'expo-symbols';
+import {
+  listGoals,
+  createGoal,
+  updateGoal,
+  completeGoal,
+  deleteGoal,
+  periodValueYearly,
+  periodValueQuarterly,
+  periodValueMonthly,
+  periodValueWeekly,
+  periodValueDaily,
+  periodLabel,
+  type GoalPeriodType,
+  type GoalCategory,
+} from '@/lib/goals';
+import type { Goal } from '@/types/database';
+
+const PERIOD_OPTIONS: { type: GoalPeriodType; getValue: () => string }[] = [
+  { type: 'yearly', getValue: periodValueYearly },
+  { type: 'quarterly', getValue: periodValueQuarterly },
+  { type: 'monthly', getValue: periodValueMonthly },
+  { type: 'weekly', getValue: periodValueWeekly },
+  { type: 'daily', getValue: periodValueDaily },
+];
+
+const CATEGORIES: { value: GoalCategory; labelKey: string; emoji: string }[] = [
+  { value: 'financial', labelKey: 'goals_category_financial', emoji: '💰' },
+  { value: 'health', labelKey: 'goals_category_health', emoji: '🏃' },
+  { value: 'personal', labelKey: 'goals_category_personal', emoji: '🌱' },
+  { value: 'career', labelKey: 'goals_category_career', emoji: '💼' },
+  { value: 'learning', labelKey: 'goals_category_learning', emoji: '📚' },
+  { value: 'other', labelKey: 'goals_category_other', emoji: '✨' },
+];
+
+export default function GoalsScreen() {
+  const colors = Colors[useColorScheme()];
+  const { user } = useAuth();
+  const { t } = useLanguage();
+  const router = useRouter();
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [filterPeriod, setFilterPeriod] = useState<GoalPeriodType | 'all'>('all');
+  const [addModalVisible, setAddModalVisible] = useState(false);
+  const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
+  const [formTitle, setFormTitle] = useState('');
+  const [formDescription, setFormDescription] = useState('');
+  const [formPeriodType, setFormPeriodType] = useState<GoalPeriodType>('yearly');
+  const [formCategory, setFormCategory] = useState<GoalCategory | null>(null);
+  const [formTargetAmount, setFormTargetAmount] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadGoals = useCallback(async () => {
+    if (!user?.id) return;
+    const list = await listGoals(user.id);
+    setGoals(list);
+  }, [user?.id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setLoading(true);
+      loadGoals().finally(() => setLoading(false));
+    }, [loadGoals])
+  );
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await loadGoals();
+    setRefreshing(false);
+  }, [loadGoals]);
+
+  const filteredGoals = filterPeriod === 'all'
+    ? goals
+    : goals.filter((g) => g.period_type === filterPeriod);
+  const activeGoals = filteredGoals.filter((g) => g.status === 'active');
+  const completedGoals = filteredGoals.filter((g) => g.status === 'completed');
+
+  const openAdd = () => {
+    setEditingGoal(null);
+    setFormTitle('');
+    setFormDescription('');
+    setFormPeriodType('yearly');
+    setFormCategory(null);
+    setFormTargetAmount('');
+    setError(null);
+    setAddModalVisible(true);
+  };
+
+  const openEdit = (goal: Goal) => {
+    setEditingGoal(goal);
+    setFormTitle(goal.title);
+    setFormDescription(goal.description ?? '');
+    setFormPeriodType(goal.period_type);
+    setFormCategory(goal.category);
+    setFormTargetAmount(goal.target_amount != null ? String(goal.target_amount) : '');
+    setError(null);
+    setAddModalVisible(true);
+  };
+
+  const getPeriodValue = () => {
+    if (formPeriodType === 'yearly') return periodValueYearly();
+    if (formPeriodType === 'quarterly') return periodValueQuarterly();
+    if (formPeriodType === 'monthly') return periodValueMonthly();
+    if (formPeriodType === 'weekly') return periodValueWeekly();
+    return periodValueDaily();
+  };
+
+  const saveGoal = async () => {
+    const title = formTitle.trim();
+    if (!title) {
+      setError(t('goals_error_title'));
+      return;
+    }
+    if (!user?.id) return;
+    setSaving(true);
+    setError(null);
+    if (editingGoal) {
+      const { error: err } = await updateGoal(user.id, editingGoal.id, {
+        title,
+        description: formDescription.trim() || null,
+        category: formCategory,
+        target_amount: formTargetAmount ? parseFloat(formTargetAmount) : null,
+      });
+      setSaving(false);
+      if (err) setError(err);
+      else {
+        setAddModalVisible(false);
+        loadGoals();
+      }
+    } else {
+      const periodValue = getPeriodValue();
+      const { goal, error: err } = await createGoal(user.id, {
+        title,
+        description: formDescription.trim() || null,
+        period_type: formPeriodType,
+        period_value: periodValue,
+        category: formCategory,
+        target_amount: formTargetAmount ? parseFloat(formTargetAmount) : null,
+        currency: formTargetAmount ? 'USD' : null,
+      });
+      setSaving(false);
+      if (err) setError(err);
+      else if (goal) {
+        setAddModalVisible(false);
+        loadGoals();
+      }
+    }
+  };
+
+  const handleComplete = (goal: Goal) => {
+    if (!user?.id) return;
+    completeGoal(user.id, goal.id).then(({ success }) => success && loadGoals());
+  };
+
+  const handleDelete = (goal: Goal) => {
+    Alert.alert(
+      t('goals_delete_confirm_title'),
+      `${goal.title}\n\n${t('goals_delete_confirm_message')}`,
+      [
+        { text: t('cancel'), style: 'cancel' },
+        {
+          text: t('delete'),
+          style: 'destructive',
+          onPress: () => {
+            if (!user?.id) return;
+            deleteGoal(user.id, goal.id).then(({ success }) => success && loadGoals());
+          },
+        },
+      ]
+    );
+  };
+
+  if (loading && goals.length === 0) {
+    return (
+      <View style={[styles.centered, { backgroundColor: colors.background }]}>
+        <ActivityIndicator size="large" color={colors.tint} />
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.tint]} />}
+        showsVerticalScrollIndicator={false}
+      >
+        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+          {t('goals_subtitle')}
+        </Text>
+
+        <View style={styles.chipRow}>
+          <Pressable
+            style={[styles.chip, filterPeriod === 'all' && { backgroundColor: colors.tint }, { borderColor: colors.border }]}
+            onPress={() => setFilterPeriod('all')}
+          >
+            <Text style={[styles.chipText, { color: filterPeriod === 'all' ? '#fff' : colors.text }]}>{t('goals_filter_all')}</Text>
+          </Pressable>
+          {PERIOD_OPTIONS.map((opt) => (
+            <Pressable
+              key={opt.type}
+              style={[styles.chip, filterPeriod === opt.type && { backgroundColor: colors.tint }, { borderColor: colors.border }]}
+              onPress={() => setFilterPeriod(opt.type)}
+            >
+              <Text style={[styles.chipText, { color: filterPeriod === opt.type ? '#fff' : colors.text }]}>{t(`goals_period_${opt.type}`)}</Text>
+            </Pressable>
+          ))}
+        </View>
+
+        {filteredGoals.length === 0 ? (
+          <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={styles.emptyEmoji}>🎯</Text>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>{t('goals_empty_title')}</Text>
+            <Text style={[styles.emptyHint, { color: colors.textSecondary }]}>{t('goals_empty_hint')}</Text>
+            <Pressable style={[styles.emptyBtn, { backgroundColor: colors.tint }]} onPress={openAdd}>
+              <Text style={styles.emptyBtnText}>{t('goals_add_first')}</Text>
+            </Pressable>
+            <Pressable style={styles.akiliHint} onPress={() => router.push('/(tabs)/chat')}>
+              <Text style={[styles.akiliHintText, { color: colors.tint }]}>{t('goals_ask_akili')}</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            {activeGoals.length > 0 && (
+              <View style={styles.section}>
+                <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>{t('goals_active')}</Text>
+                {activeGoals.map((goal) => (
+                  <GoalCard
+                    key={goal.id}
+                    goal={goal}
+                    colors={colors}
+                    periodLabel={periodLabel(goal.period_type, goal.period_value)}
+                    t={t}
+                    onComplete={() => handleComplete(goal)}
+                    onDelete={() => handleDelete(goal)}
+                    onEdit={() => openEdit(goal)}
+                  />
+                ))}
+              </View>
+            )}
+            {completedGoals.length > 0 && (
+              <View style={styles.section}>
+                <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>{t('goals_completed')} ✓</Text>
+                {completedGoals.map((goal) => (
+                  <GoalCard
+                    key={goal.id}
+                    goal={goal}
+                    colors={colors}
+                    periodLabel={periodLabel(goal.period_type, goal.period_value)}
+                    t={t}
+                    onComplete={() => {}}
+                    onDelete={() => handleDelete(goal)}
+                    onEdit={() => openEdit(goal)}
+                    completed
+                  />
+                ))}
+              </View>
+            )}
+          </>
+        )}
+      </ScrollView>
+
+      <Pressable style={[styles.fab, { backgroundColor: colors.tint }]} onPress={openAdd}>
+        <SymbolView name={{ ios: 'plus', android: 'add', web: 'add' }} tintColor="#fff" size={26} />
+      </Pressable>
+
+      <Modal visible={addModalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setAddModalVisible(false)}>
+        <SafeAreaView style={[styles.modal, { backgroundColor: colors.background }]}>
+          <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>
+              {editingGoal ? t('goals_edit') : t('goals_add')}
+            </Text>
+            <Pressable onPress={() => setAddModalVisible(false)}>
+              <Text style={[styles.modalCancel, { color: colors.textSecondary }]}>{t('cancel')}</Text>
+            </Pressable>
+          </View>
+          <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+            <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>{t('goals_title_label')} *</Text>
+            <TextInput
+              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder={t('goals_title_placeholder')}
+              placeholderTextColor={colors.textSecondary}
+              value={formTitle}
+              onChangeText={setFormTitle}
+            />
+            <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>{t('goals_description')}</Text>
+            <TextInput
+              style={[styles.input, styles.inputMultiline, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder={t('goals_description_placeholder')}
+              placeholderTextColor={colors.textSecondary}
+              value={formDescription}
+              onChangeText={setFormDescription}
+              multiline
+              numberOfLines={2}
+            />
+            {!editingGoal && (
+              <>
+                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>{t('goals_period_type')}</Text>
+                <View style={styles.periodRow}>
+                  {PERIOD_OPTIONS.map((opt) => (
+                    <Pressable
+                      key={opt.type}
+                      style={[styles.periodChip, formPeriodType === opt.type && { backgroundColor: colors.tint }, { borderColor: colors.border }]}
+                      onPress={() => setFormPeriodType(opt.type)}
+                    >
+                      <Text style={[styles.periodChipText, { color: formPeriodType === opt.type ? '#fff' : colors.text }]}>{t(`goals_period_${opt.type}`)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>{t('goals_category')}</Text>
+                <View style={styles.categoryWrap}>
+                  {CATEGORIES.map((c) => (
+                    <Pressable
+                      key={c.value}
+                      style={[styles.categoryChip, formCategory === c.value && { backgroundColor: colors.tintMuted ?? colors.tint + '30', borderColor: colors.tint }, { borderColor: colors.border }]}
+                      onPress={() => setFormCategory(formCategory === c.value ? null : c.value)}
+                    >
+                      <Text style={styles.categoryEmoji}>{c.emoji}</Text>
+                      <Text style={[styles.categoryText, { color: colors.text }]} numberOfLines={1}>{t(c.labelKey)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>{t('goals_target_amount')}</Text>
+                <TextInput
+                  style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+                  placeholder="0"
+                  placeholderTextColor={colors.textSecondary}
+                  value={formTargetAmount}
+                  onChangeText={setFormTargetAmount}
+                  keyboardType="decimal-pad"
+                />
+              </>
+            )}
+            {error ? <Text style={styles.formError}>{error}</Text> : null}
+          </ScrollView>
+          <View style={[styles.modalFooter, { borderTopColor: colors.border }]}>
+            <Pressable style={[styles.saveBtn, { backgroundColor: saving ? colors.border : colors.tint }]} onPress={saveGoal} disabled={saving}>
+              <Text style={styles.saveBtnText}>{saving ? t('saving') : t('save')}</Text>
+            </Pressable>
+          </View>
+        </SafeAreaView>
+      </Modal>
+    </View>
+  );
+}
+
+function GoalCard({
+  goal,
+  colors,
+  periodLabel: periodLabelStr,
+  t,
+  onComplete,
+  onDelete,
+  onEdit,
+  completed = false,
+}: {
+  goal: Goal;
+  colors: Record<string, string>;
+  periodLabel: string;
+  t: (key: string) => string;
+  onComplete: () => void;
+  onDelete: () => void;
+  onEdit: () => void;
+  completed?: boolean;
+}) {
+  const categoryEmoji = CATEGORIES.find((c) => c.value === goal.category)?.emoji ?? '✨';
+  return (
+    <Pressable
+      style={[styles.goalCard, { backgroundColor: colors.card, borderColor: colors.border }, completed && styles.goalCardCompleted]}
+      onPress={onEdit}
+    >
+      <View style={styles.goalRow}>
+        {!completed && (
+          <Pressable onPress={onComplete} style={[styles.checkWrap, { borderColor: colors.tint }]}>
+            <Text style={[styles.checkEmpty, { color: colors.tint }]}>○</Text>
+          </Pressable>
+        )}
+        {completed && <View style={[styles.checkDone, { backgroundColor: colors.positive ?? '#22c55e' }]}><Text style={styles.checkDoneText}>✓</Text></View>}
+        <View style={styles.goalBody}>
+          <Text style={[styles.goalTitle, { color: colors.text }, completed && styles.goalTitleStrike]} numberOfLines={2}>{goal.title}</Text>
+          <View style={styles.goalMeta}>
+            <Text style={[styles.goalPeriod, { color: colors.textSecondary }]}>{categoryEmoji} {periodLabelStr}</Text>
+            {goal.target_amount != null && (
+              <Text style={[styles.goalAmount, { color: colors.tint }]}>{goal.currency ?? 'USD'} {Number(goal.target_amount).toLocaleString()}</Text>
+            )}
+          </View>
+        </View>
+        <Pressable onPress={onDelete} style={styles.deleteBtn} hitSlop={12}>
+          <SymbolView name={{ ios: 'trash', android: 'delete', web: 'delete' }} tintColor={colors.textSecondary} size={20} />
+        </Pressable>
+      </View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  centered: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  scrollContent: { padding: 20, paddingBottom: 100 },
+  subtitle: { fontSize: 14, marginBottom: 16 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 24 },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
+  chipText: { fontSize: 14, fontWeight: '600' },
+  emptyCard: {
+    borderRadius: 20, borderWidth: 1, padding: 32, alignItems: 'center',
+  },
+  emptyEmoji: { fontSize: 48, marginBottom: 12 },
+  emptyTitle: { fontSize: 18, fontWeight: '700', marginBottom: 8 },
+  emptyHint: { fontSize: 14, textAlign: 'center', marginBottom: 20 },
+  emptyBtn: { paddingHorizontal: 24, paddingVertical: 12, borderRadius: 14, marginBottom: 12 },
+  emptyBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  akiliHint: { paddingVertical: 8 },
+  akiliHintText: { fontSize: 14, fontWeight: '600' },
+  section: { marginBottom: 24 },
+  sectionTitle: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 10 },
+  goalCard: { borderRadius: 16, borderWidth: 1, padding: 16, marginBottom: 10 },
+  goalCardCompleted: { opacity: 0.85 },
+  goalRow: { flexDirection: 'row', alignItems: 'center' },
+  checkWrap: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, marginRight: 12, alignItems: 'center', justifyContent: 'center' },
+  checkDone: { width: 26, height: 26, borderRadius: 13, marginRight: 12, alignItems: 'center', justifyContent: 'center' },
+  checkDoneText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  checkEmpty: { fontSize: 16, fontWeight: '700' },
+  goalBody: { flex: 1, minWidth: 0 },
+  goalTitle: { fontSize: 16, fontWeight: '700' },
+  goalTitleStrike: { textDecorationLine: 'line-through', opacity: 0.8 },
+  goalMeta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 },
+  goalPeriod: { fontSize: 13 },
+  goalAmount: { fontSize: 13, fontWeight: '600' },
+  deleteBtn: { padding: 8 },
+  fab: {
+    position: 'absolute', bottom: 24, right: 20, width: 56, height: 56, borderRadius: 28,
+    alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 8,
+  },
+  modal: { flex: 1 },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1 },
+  modalTitle: { fontSize: 18, fontWeight: '700' },
+  modalCancel: { fontSize: 16 },
+  modalBody: { flex: 1, padding: 20 },
+  fieldLabel: { fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: 12 },
+  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16 },
+  inputMultiline: { minHeight: 72, textAlignVertical: 'top' },
+  periodRow: { flexDirection: 'row', gap: 10, marginBottom: 8 },
+  periodChip: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
+  periodChipText: { fontSize: 14, fontWeight: '600' },
+  categoryWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  categoryChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
+  categoryEmoji: { fontSize: 16 },
+  categoryText: { fontSize: 13, fontWeight: '600', maxWidth: 80 },
+  formError: { color: '#ef4444', marginTop: 12, fontSize: 14 },
+  modalFooter: { padding: 20, borderTopWidth: 1 },
+  saveBtn: { borderRadius: 14, paddingVertical: 16, alignItems: 'center' },
+  saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
+});

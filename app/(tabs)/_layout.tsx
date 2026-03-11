@@ -67,11 +67,11 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="library"
+        name="goals"
         options={{
-          title: t('tab_library'),
+          title: t('tab_goals'),
           tabBarIcon: ({ color }) => (
-            <SymbolView name={{ ios: 'books.vertical.fill', android: 'local_library', web: 'local_library' }} tintColor={color} size={24} />
+            <SymbolView name={{ ios: 'target', android: 'track_changes', web: 'track_changes' }} tintColor={color} size={24} />
           ),
         }}
       />

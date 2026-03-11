@@ -258,6 +258,41 @@ export interface Database {
         };
         Update: Partial<Database['public']['Tables']['blog_posts']['Insert']>;
       };
+      goals: {
+        Row: {
+          id: string;
+          user_id: string;
+          title: string;
+          description: string | null;
+          period_type: 'yearly' | 'quarterly' | 'weekly' | 'monthly' | 'daily';
+          period_value: string;
+          due_date: string | null;
+          category: 'financial' | 'health' | 'personal' | 'career' | 'learning' | 'other' | null;
+          target_amount: number | null;
+          currency: string | null;
+          status: 'active' | 'completed' | 'cancelled';
+          completed_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          title: string;
+          description?: string | null;
+          period_type: 'yearly' | 'quarterly' | 'weekly' | 'monthly' | 'daily';
+          period_value: string;
+          due_date?: string | null;
+          category?: 'financial' | 'health' | 'personal' | 'career' | 'learning' | 'other' | null;
+          target_amount?: number | null;
+          currency?: string | null;
+          status?: 'active' | 'completed' | 'cancelled';
+          completed_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['goals']['Insert']>;
+      };
     };
     Views: Record<string, never>;
     Functions: Record<string, never>;
@@ -275,3 +310,4 @@ export type ChatMessage = Database['public']['Tables']['chat_messages']['Row'];
 export type DashboardWidget = Database['public']['Tables']['dashboard_widgets']['Row'];
 export type AccountTransaction = Database['public']['Tables']['account_transactions']['Row'];
 export type BlogPost = Database['public']['Tables']['blog_posts']['Row'];
+export type Goal = Database['public']['Tables']['goals']['Row'];

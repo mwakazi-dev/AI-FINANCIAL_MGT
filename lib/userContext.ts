@@ -45,6 +45,20 @@ export type ProfileData = {
   subscription_interval: string | null;
 };
 
+export type GoalData = {
+  id: string;
+  title: string;
+  description: string | null;
+  period_type: 'yearly' | 'quarterly' | 'monthly' | 'weekly' | 'daily';
+  period_value: string;
+  due_date: string | null;
+  category: string | null;
+  target_amount: number | null;
+  currency: string | null;
+  status: 'active' | 'completed' | 'cancelled';
+  completed_at: string | null;
+};
+
 export type FinancialData = {
   accounts: BankAccountData[];
   budgets: BudgetData[];
@@ -54,6 +68,7 @@ export type FinancialData = {
   totalBalance: number;
   currency: string;
   dashboardWidgets: { kind: string }[];
+  goals: GoalData[];
 };
 
 export type FinancialContext = {
@@ -69,6 +84,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
     transactionsRes,
     accountTxRes,
     widgetsRes,
+    goalsRes,
   ] = await Promise.all([
     (supabase as any)
       .from('bank_accounts')
@@ -103,6 +119,12 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
       .select('kind')
       .eq('user_id', userId)
       .order('order_index', { ascending: true }),
+    (supabase as any)
+      .from('goals')
+      .select('id, title, description, period_type, period_value, due_date, category, target_amount, currency, status, completed_at')
+      .eq('user_id', userId)
+      .order('period_value', { ascending: false })
+      .order('created_at', { ascending: false }),
   ]);
 
   const accounts = (accountsRes.data ?? []) as (BankAccountData & { id?: string })[];
@@ -137,6 +159,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
     bank_account_id: string;
   }[];
   const widgets = (widgetsRes.data ?? []) as { kind: string }[];
+  const goals = (goalsRes.data ?? []) as GoalData[];
 
   const accountIdToName = new Map<string, string>();
   for (const a of accounts) {
@@ -168,6 +191,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
     totalBalance,
     currency,
     dashboardWidgets: widgets,
+    goals,
   };
 
   const accountsSection =
@@ -234,8 +258,9 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
 - Budget: create and manage budgets with categories; spending is tracked per category.
 - Invest: set risk tolerance and get AI investment advice (free tier: 1 advice/month).
 - Accounts: bank accounts and per-account transactions (deposits, withdrawals, transfers). Balances are updated from these transactions.
-- Akili: this chat. User can ask for balance, budgets, transactions, advice, or say "Add a widget showing X" to add a dashboard widget.
-- Settings (profile icon): monthly income, currency, language, subscription (Free / Premium Monthly / Premium Yearly). Premium = unlimited accounts, budgets, transactions, AI messages, widgets, and invest advice.
+- Goals: yearly, quarterly, monthly, weekly, and daily goals (financial, health, personal, career, learning). User can add, complete, update, or delete goals. You can create and manage goals for them via actions below.
+- Akili: this chat. User can ask for balance, budgets, transactions, goals, advice, or say "Add a widget showing X" to add a dashboard widget.
+- Settings (profile icon): monthly income, currency, country, language, subscription (Free / Premium Monthly / Premium Yearly). Premium = unlimited accounts, budgets, transactions, AI messages, widgets, and invest advice.
 
 === SUBSCRIPTION ===
 Current plan: ${subscriptionLabel}.
@@ -261,6 +286,9 @@ ${accountTxSection}
 
 === DASHBOARD WIDGETS (on Home) ===
 ${widgetsSection}
+
+=== GOALS (yearly / quarterly / weekly — life & financial) ===
+${goals.length > 0 ? goals.map((g) => `  - [${g.status}] ${g.title} (${g.period_type} ${g.period_value})${g.target_amount != null ? ` — ${g.currency ?? currency} ${Number(g.target_amount).toLocaleString()}` : ''}${g.description ? ` — ${g.description}` : ''}`).join('\n') : '  (none — user can add in Goals tab or ask you to create one)'}
 
 Rules:
 - Answer using the REAL data above. If something is "(none)" or empty, tell the user and point them to the right tab (Accounts, Budget, Settings, Invest).
@@ -292,6 +320,10 @@ Valid actions (use account_name or budget_name when you don't have id):
 - add_widget: {"action":"add_widget","params":{"kind":"spending_by_category|budget_progress|income_vs_expense|recent_transactions"}}
 - delete_widget: {"action":"delete_widget","params":{"kind":"..."}}
 - update_profile: {"action":"update_profile","params":{"monthly_income":5000,"currency":"KES","risk_tolerance":"moderate","country":"KE"}}
+- create_goal: {"action":"create_goal","params":{"title":"...","description":"...","period_type":"yearly|quarterly|monthly|weekly|daily","period_value":"2025|2025-Q2|2025-03|2025-W22|2025-03-09","category":"financial|health|personal|career|learning|other","target_amount":1000,"currency":"USD"}}
+- update_goal: {"action":"update_goal","params":{"goal_id":"uuid"|"goal_title":"...","title":"...","description":"...","target_amount":1000}}
+- complete_goal: {"action":"complete_goal","params":{"goal_id":"uuid"|"goal_title":"..."}}
+- delete_goal: {"action":"delete_goal","params":{"goal_id":"uuid"|"goal_title":"..."}}
 
 Respect free-tier limits (2 accounts, 1 budget, 30 transactions/month, 1 widget). If at limit, do not output AKILI_ACTION; instead tell the user to upgrade.`;
 
@@ -304,7 +336,7 @@ Respect free-tier limits (2 accounts, 1 budget, 30 transactions/month, 1 widget)
  */
 export function handleLocalQuery(query: string, data: FinancialData): string | null {
   const q = query.toLowerCase().trim();
-  const { accounts, budgets, transactions, accountTransactions, profile, totalBalance, currency } = data;
+  const { accounts, budgets, transactions, accountTransactions, profile, totalBalance, currency, goals } = data;
 
   if (q.length > 60 || q.split(' ').length > 10) return null;
 
@@ -312,9 +344,26 @@ export function handleLocalQuery(query: string, data: FinancialData): string | n
     'plan', 'help', 'advice', 'suggest', 'recommend', 'should i', 'can i',
     'afford', 'save', 'saving', 'invest', 'move', 'moving', 'cost', 'pay',
     'reduce', 'cut', 'increase', 'improve', 'why', 'how can', 'what if',
-    'tip', 'idea', 'strategy', 'goal',
+    'tip', 'idea', 'strategy',
   ];
   if (aiKeywords.some((kw) => q.includes(kw))) return null;
+
+  // Goals list
+  const isGoalsQuery = /^(show|list|what are|get)?\s*(my\s*)?goals?\??$/.test(q) || q === 'my goals';
+  if (isGoalsQuery) {
+    if (goals.length === 0) {
+      return `You don't have any goals yet. Go to the **Goals** tab to add yearly, quarterly, or weekly goals — or ask me to create one for you!`;
+    }
+    const active = goals.filter((g) => g.status === 'active');
+    const completed = goals.filter((g) => g.status === 'completed');
+    const lines = active.slice(0, 10).map((g) => {
+      const amt = g.target_amount != null ? ` — ${g.currency ?? currency} ${Number(g.target_amount).toLocaleString()}` : '';
+      return `• ${g.title} (${g.period_type} ${g.period_value})${amt}`;
+    });
+    let msg = `Your **active** goals:\n\n${lines.join('\n')}`;
+    if (completed.length > 0) msg += `\n\n${completed.length} completed.`;
+    return msg;
+  }
 
   // Balance
   const isBalanceQuery =

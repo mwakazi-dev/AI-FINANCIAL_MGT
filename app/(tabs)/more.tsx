@@ -1,6 +1,5 @@
 /**
- * More hub: secondary destinations (Budget, Invest, Reports, Blogs, Library).
- * Keeps the bottom app bar to 4 items.
+ * More hub: secondary destinations (Budget, Invest, Reports, Blogs, Goals).
  */
 import React from 'react';
 import { StyleSheet, ScrollView, Pressable, View, Text } from 'react-native';
@@ -10,12 +9,12 @@ import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useLanguage } from '@/contexts/LanguageContext';
 
-const ITEMS: { route: string; labelKey: 'tab_budget' | 'tab_invest' | 'tab_reports' | 'tab_blogs' | 'tab_library'; ios: string; android: string }[] = [
+const ITEMS: { route: string; labelKey: 'tab_budget' | 'tab_invest' | 'tab_reports' | 'tab_blogs' | 'tab_goals'; ios: string; android: string }[] = [
   { route: '/(tabs)/budget',  labelKey: 'tab_budget',  ios: 'chart.pie.fill',              android: 'pie_chart' },
   { route: '/(tabs)/invest',  labelKey: 'tab_invest',  ios: 'chart.line.uptrend.xyaxis',    android: 'trending_up' },
   { route: '/(tabs)/reports', labelKey: 'tab_reports', ios: 'chart.bar.doc.horizontal',   android: 'assessment' },
   { route: '/(tabs)/blogs',   labelKey: 'tab_blogs',   ios: 'book.closed.fill',            android: 'menu_book' },
-  { route: '/(tabs)/library', labelKey: 'tab_library', ios: 'books.vertical.fill',         android: 'menu_book' },
+  { route: '/(tabs)/goals',   labelKey: 'tab_goals',   ios: 'target',                      android: 'track_changes' },
 ];
 
 export default function MoreScreen() {
