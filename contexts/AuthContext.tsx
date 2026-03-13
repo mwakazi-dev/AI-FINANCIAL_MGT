@@ -34,27 +34,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user?.id, fetchProfile]);
 
   useEffect(() => {
+    let subscription: { unsubscribe: () => void } | null = null;
+
     const init = async () => {
-      const { data: { session: s } } = await supabase.auth.getSession();
-      if (s) {
-        setSession(s);
-        setUser(s.user);
-        if (s.user?.id) await fetchProfile(s.user.id);
+      try {
+        const { data: { session: s } } = await supabase.auth.getSession();
+        if (s) {
+          setSession(s);
+          setUser(s.user);
+          if (s.user?.id) await fetchProfile(s.user.id);
+        }
+      } catch (e) {
+        console.warn('Auth init error:', e);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     };
     init();
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, s) => {
-      setSession(s);
-      setUser(s?.user ?? null);
-      if (s?.user?.id) fetchProfile(s.user.id);
-      else setProfile(null);
-    });
+    try {
+      const { data: { subscription: sub } } = supabase.auth.onAuthStateChange((_event, s) => {
+        setSession(s);
+        setUser(s?.user ?? null);
+        if (s?.user?.id) fetchProfile(s.user.id);
+        else setProfile(null);
+      });
+      subscription = sub;
+    } catch (e) {
+      console.warn('Auth listener error:', e);
+      setLoading(false);
+    }
 
-    return () => subscription.unsubscribe();
+    return () => subscription?.unsubscribe();
   }, [fetchProfile]);
 
   const signOut = useCallback(async () => {

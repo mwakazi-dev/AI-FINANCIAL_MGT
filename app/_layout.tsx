@@ -1,9 +1,10 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import { useFonts } from 'expo-font';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, type ErrorBoundaryProps } from 'expo-router';
 import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useCallback } from 'react';
+import { View, Text, ScrollView, Pressable, StyleSheet } from 'react-native';
 import 'react-native-reanimated';
 
 import { useColorScheme } from '@/components/useColorScheme';
@@ -14,26 +15,67 @@ import { TourProvider, useTour } from '@/contexts/TourContext';
 import AuthScreen from '@/components/AuthScreen';
 import TourOverlay from '@/components/TourOverlay';
 
-export {
-  ErrorBoundary,
-} from 'expo-router';
+/** Shown when the app crashes so you can screenshot the error (no USB/adb needed). */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <View style={styles.errorRoot}>
+      <Text style={styles.errorTitle}>Something went wrong</Text>
+      <Text style={styles.errorSubtitle}>Screenshot this screen and share it to debug</Text>
+      <ScrollView style={styles.errorScroll} contentContainerStyle={styles.errorScrollContent}>
+        <Text style={styles.errorLabel}>Error:</Text>
+        <Text style={styles.errorMessage} selectable>
+          {error.message}
+        </Text>
+        {error.stack && (
+          <>
+            <Text style={styles.errorLabel}>Stack:</Text>
+            <Text style={styles.errorStack} selectable>
+              {error.stack}
+            </Text>
+          </>
+        )}
+      </ScrollView>
+      <Pressable style={styles.retryBtn} onPress={retry}>
+        <Text style={styles.retryBtnText}>Try again</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  errorRoot: { flex: 1, backgroundColor: '#1a1a1a', padding: 16, paddingTop: 48 },
+  errorTitle: { fontSize: 20, fontWeight: '600', color: '#fff', marginBottom: 4 },
+  errorSubtitle: { fontSize: 14, color: '#888', marginBottom: 16 },
+  errorScroll: { flex: 1 },
+  errorScrollContent: { paddingBottom: 24 },
+  errorLabel: { fontSize: 12, color: '#0D9488', marginTop: 12, marginBottom: 4 },
+  errorMessage: { fontSize: 14, color: '#ff6b6b', fontFamily: 'monospace' },
+  errorStack: { fontSize: 11, color: '#aaa', fontFamily: 'monospace' },
+  retryBtn: { backgroundColor: '#0D9488', padding: 14, borderRadius: 8, alignItems: 'center', marginTop: 16 },
+  retryBtnText: { color: '#fff', fontWeight: '600' },
+});
 
 export const unstable_settings = {
   initialRouteName: '(tabs)',
 };
 
-SplashScreen.preventAutoHideAsync();
+try {
+  SplashScreen.preventAutoHideAsync();
+} catch {
+  // ignore if native module not ready
+}
 
 export default function RootLayout() {
   const [loaded, error] = useFonts({
     SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
   });
 
+  // Don't crash on font load error; allow app to render with system font fallback
   useEffect(() => {
-    if (error) throw error;
+    if (error) console.warn('Font load error:', error);
   }, [error]);
 
-  if (!loaded) {
+  if (!loaded && !error) {
     return null;
   }
 
@@ -61,7 +103,7 @@ function RootLayoutNav() {
   // Hide native splash once auth state is ready (session loaded or confirmed no session)
   useEffect(() => {
     if (!loading) {
-      SplashScreen.hideAsync();
+      SplashScreen.hideAsync().catch(() => {});
     }
   }, [loading]);
 

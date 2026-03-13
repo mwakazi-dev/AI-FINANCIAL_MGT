@@ -23,9 +23,13 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
 
   const refreshSubscription = useCallback(async () => {
     if (!user?.id) return;
-    const status = await getSubscriptionStatus(user.id);
-    setTier(status.tier);
-    setInterval(status.interval);
+    try {
+      const status = await getSubscriptionStatus(user.id);
+      setTier(status.tier);
+      setInterval(status.interval);
+    } catch (e) {
+      console.warn('Subscription refresh error:', e);
+    }
   }, [user?.id]);
 
   useEffect(() => {
