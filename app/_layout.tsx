@@ -33,12 +33,6 @@ export default function RootLayout() {
     if (error) throw error;
   }, [error]);
 
-  useEffect(() => {
-    if (loaded) {
-      SplashScreen.hideAsync();
-    }
-  }, [loaded]);
-
   if (!loaded) {
     return null;
   }
@@ -63,6 +57,13 @@ function RootLayoutNav() {
   const { t } = useLanguage();
   const { refreshSubscription } = useSubscription();
   const { completed, tourEnabled, startTour } = useTour();
+
+  // Hide native splash once auth state is ready (session loaded or confirmed no session)
+  useEffect(() => {
+    if (!loading) {
+      SplashScreen.hideAsync();
+    }
+  }, [loading]);
 
   const handleDeepLink = useCallback(
     async (event: { url: string }) => {

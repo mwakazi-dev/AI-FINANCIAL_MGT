@@ -5,10 +5,10 @@
 import { supabase } from '@/lib/supabase';
 
 export const FREE_LIMITS = {
-  bank_accounts: 2,
+  bank_accounts: 1,
   budgets: 1,
-  transactions_per_month: 30,
-  ai_messages_per_month: 15,
+  transactions_per_month: 5,
+  ai_messages_per_month: 5,
   dashboard_widgets: 1,
   invest_advice_per_month: 1,
 } as const;

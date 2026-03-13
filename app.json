@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "ai-financial-mgt",
+    "name": "Valmo",
     "slug": "ai-financial-mgt",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -10,12 +10,16 @@
     "splash": {
       "image": "./assets/images/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#0D9488"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.valmo.app",
+      "buildNumber": "1"
     },
     "android": {
+      "package": "com.valmo.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

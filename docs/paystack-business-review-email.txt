@@ -1,0 +1,30 @@
+Hi Ene,
+
+Thank you for reaching out. Please find the requested details below.
+
+Business description
+
+Valmo is a personal finance mobile app that helps users manage their money through budgeting, goal-setting, and AI-powered guidance. We offer:
+
+• Budgeting: create and track budgets and categories
+• Accounts: track bank accounts and transactions
+• Goals: set and track financial goals (yearly, quarterly, monthly, weekly, daily)
+• Investment guidance: AI-generated, risk-based investment ideas (with clear disclaimers)
+• AI assistant (Valmo): in-app chat for budgeting tips, goals, and general financial questions
+
+We operate a freemium model: a free tier with limited usage and a Premium subscription that gives unlimited access to all features.
+
+Nature of payments via Paystack
+
+All payments through Paystack are recurring subscription fees for the Valmo Premium plan. We do not process one-off product sales, donations, or marketplace transactions. We use Paystack's subscription APIs so users can subscribe to Premium (monthly or yearly), we can manage renewals, and users can update payment method or cancel via the subscription management link we provide. We do not handle card storage or charging outside of Paystack's subscription flow.
+
+Links
+
+• App: [Add your App Store / Play Store links when live, or: Valmo – available on iOS and Android (links to be added upon store approval)]
+• Website: [Your website URL, if any]
+• Social media: [Your Twitter/X, LinkedIn, etc., if any]
+
+If you need any further detail on the product, subscription plans, or how we use Paystack, I'm happy to provide it.
+
+Best regards,
+Johnson
