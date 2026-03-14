@@ -123,6 +123,13 @@ function RootLayoutNav() {
     return () => sub.remove();
   }, [handleDeepLink]);
 
+  useEffect(() => {
+    if (!loading && session && !completed && tourEnabled) {
+      const t = setTimeout(() => startTour(), 800);
+      return () => clearTimeout(t);
+    }
+  }, [loading, session, completed, tourEnabled, startTour]);
+
   if (!loading && !session) {
     return (
       <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
@@ -130,13 +137,6 @@ function RootLayoutNav() {
       </ThemeProvider>
     );
   }
-
-  useEffect(() => {
-    if (!loading && session && !completed && tourEnabled) {
-      const t = setTimeout(() => startTour(), 800);
-      return () => clearTimeout(t);
-    }
-  }, [loading, session, completed, tourEnabled, startTour]);
 
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
