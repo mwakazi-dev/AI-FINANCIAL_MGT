@@ -316,6 +316,7 @@ Valid actions (use account_name or budget_name when you don't have id):
 - add_transaction: {"action":"add_transaction","params":{"account_name":"...","type":"deposit|withdrawal|transfer","amount":100,"note":"...","transfer_to_account_name":"..."}}
 - delete_transaction: {"action":"delete_transaction","params":{"transaction_id":"uuid"}}
 - create_budget: {"action":"create_budget","params":{"name":"...","period":"monthly|weekly","total_amount":1000,"categories":[{"name":"Rent","planned_amount":300}]}}
+- link_budget: {"action":"link_budget","params":{"budget_name":"...","account_name":"..."}} or use budget_id/account_id. Set "unlink":true to unlink budget from account.
 - delete_budget: {"action":"delete_budget","params":{"budget_name":"..."}}
 - add_widget: {"action":"add_widget","params":{"kind":"spending_by_category|budget_progress|income_vs_expense|recent_transactions"}}
 - delete_widget: {"action":"delete_widget","params":{"kind":"..."}}

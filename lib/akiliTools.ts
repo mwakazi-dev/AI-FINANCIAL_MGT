@@ -36,6 +36,7 @@ export type AkiliAction =
   | 'add_transaction'
   | 'delete_transaction'
   | 'create_budget'
+  | 'link_budget'
   | 'delete_budget'
   | 'add_widget'
   | 'delete_widget'
@@ -66,6 +67,7 @@ export type AkiliParams = {
     total_amount: number;
     categories?: { name: string; planned_amount: number }[];
   };
+  link_budget?: { budget_id?: string; budget_name?: string; account_id?: string; account_name?: string; unlink?: boolean };
   delete_budget?: { budget_id?: string; budget_name?: string };
   add_widget?: { kind: WidgetKind; config?: Record<string, unknown> };
   delete_widget?: { widget_id?: string; kind?: string };
@@ -254,6 +256,25 @@ export async function executeAkiliAction(
         return { success: true, message: `Budget "${p.name.trim()}" created with ${categories.length} categories.` };
       }
 
+      case 'link_budget': {
+        const p = params as AkiliParams['link_budget'];
+        const budget = await getBudgetByIdOrName(userId, p?.budget_id, p?.budget_name);
+        if (!budget) return { success: false, message: '', error: 'Budget not found' };
+        let accountId: string | null = null;
+        if (!p?.unlink && (p?.account_id || p?.account_name)) {
+          const account = await getAccountByIdOrName(userId, p.account_id, p.account_name);
+          if (!account) return { success: false, message: '', error: 'Account not found' };
+          accountId = account.id;
+        }
+        const { error } = await (supabase as any)
+          .from('budgets')
+          .update({ bank_account_id: accountId })
+          .eq('id', budget.id)
+          .eq('user_id', userId);
+        if (error) return { success: false, message: '', error: error.message };
+        return { success: true, message: accountId ? `Budget "${budget.name}" linked to account.` : `Budget "${budget.name}" unlinked from account.` };
+      }
+
       case 'delete_budget': {
         const p = params as AkiliParams['delete_budget'];
         const budget = await getBudgetByIdOrName(userId, p?.budget_id, p?.budget_name);
@@ -309,7 +330,9 @@ export async function executeAkiliAction(
       case 'create_goal': {
         const p = params as AkiliParams['create_goal'];
         if (!p?.title?.trim()) return { success: false, message: '', error: 'Goal title is required' };
-        const periodType = (p.period_type ?? 'yearly') as GoalPeriodType;
+        const allowedPeriods: GoalPeriodType[] = ['yearly', 'quarterly', 'monthly', 'weekly', 'daily'];
+        const raw = (p.period_type ?? 'yearly').toString().toLowerCase().trim();
+        const periodType = allowedPeriods.includes(raw as GoalPeriodType) ? (raw as GoalPeriodType) : 'yearly';
         let periodValue = p.period_value?.trim();
         if (!periodValue) {
           if (periodType === 'yearly') periodValue = periodValueYearly();
