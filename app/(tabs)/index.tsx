@@ -31,6 +31,8 @@ export default function HomeScreen() {
     { labelKey: 'home_action_accounts' as const, route: '/(tabs)/accounts', emoji: '🏦' },
     { labelKey: 'home_action_chat' as const, route: '/(tabs)/chat', emoji: '✨' },
     { labelKey: 'home_action_record_expense' as const, route: '/(tabs)/accounts', emoji: '💸', params: '?open=record' },
+    { labelKey: 'tab_reports' as const, route: '/(tabs)/reports', emoji: '📋' },
+    { labelKey: 'tab_more' as const, route: '/(tabs)/more', emoji: '⋯' },
   ];
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
