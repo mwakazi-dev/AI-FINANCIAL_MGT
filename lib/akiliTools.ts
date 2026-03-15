@@ -399,20 +399,57 @@ export async function executeAkiliAction(
 
 const AKILI_ACTION_PREFIX = 'AKILI_ACTION:';
 
+export type ParsedAkiliAction = { action: AkiliAction; params: AkiliParams[keyof AkiliParams] };
+
 export function parseAkiliAction(reply: string): { action: AkiliAction; params: AkiliParams[keyof AkiliParams]; cleanReply: string } | null {
-  const idx = reply.indexOf(AKILI_ACTION_PREFIX);
-  if (idx === -1) return null;
-  const after = reply.slice(idx + AKILI_ACTION_PREFIX.length);
-  const end = after.indexOf('\n');
-  const line = end === -1 ? after.trim() : after.slice(0, end).trim();
-  try {
-    const json = JSON.parse(line) as { action?: string; params?: Record<string, unknown> };
-    const action = json?.action as AkiliAction | undefined;
-    const params = json?.params;
-    if (!action || typeof params !== 'object') return null;
-    const cleanReply = (reply.slice(0, idx) + (end === -1 ? '' : after.slice(end))).trim();
-    return { action, params, cleanReply };
-  } catch {
-    return null;
+  const all = parseAllAkiliActions(reply);
+  if (all.actions.length === 0) return null;
+  const first = all.actions[0]!;
+  return {
+    action: first.action,
+    params: first.params,
+    cleanReply: all.cleanReply,
+  };
+}
+
+/**
+ * Extract all AKILI_ACTION blocks from a reply (e.g. multiple create_goal when user asks for several goals).
+ */
+export function parseAllAkiliActions(reply: string): {
+  actions: ParsedAkiliAction[];
+  cleanReply: string;
+} {
+  const actions: ParsedAkiliAction[] = [];
+  let remaining = reply;
+  let cleanParts: string[] = [];
+
+  while (true) {
+    const idx = remaining.indexOf(AKILI_ACTION_PREFIX);
+    if (idx === -1) {
+      cleanParts.push(remaining.trim());
+      break;
+    }
+    cleanParts.push(remaining.slice(0, idx).trim());
+    const after = remaining.slice(idx + AKILI_ACTION_PREFIX.length);
+    const end = after.indexOf('\n');
+    const line = end === -1 ? after.trim() : after.slice(0, end).trim();
+    try {
+      const json = JSON.parse(line) as { action?: string; params?: Record<string, unknown> };
+      const action = json?.action as AkiliAction | undefined;
+      const params = json?.params;
+      if (action && typeof params === 'object') {
+        actions.push({ action, params });
+      }
+    } catch {
+      /* skip malformed block */
+    }
+    remaining = end === -1 ? '' : after.slice(end);
   }
+
+  const cleanReply = cleanParts
+    .join('\n\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return { actions, cleanReply };
 }

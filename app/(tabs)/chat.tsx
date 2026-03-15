@@ -21,7 +21,7 @@ import { parseAddWidgetIntent, createWidget, getWidgetTitle } from '@/lib/dashbo
 import { checkAiMessageLimit, checkWidgetLimit } from '@/lib/subscription';
 import UpgradeModal from '@/components/UpgradeModal';
 import { buildFinancialContext, handleLocalQuery } from '@/lib/userContext';
-import { parseAkiliAction, executeAkiliAction } from '@/lib/akiliTools';
+import { parseAllAkiliActions, executeAkiliAction } from '@/lib/akiliTools';
 import { useSubscription } from '@/contexts/SubscriptionContext';
 import {
   isBudgetCreationIntent, generateBudgetPlan,
@@ -231,12 +231,17 @@ export default function ChatScreen() {
         }
         reply = localAnswer ?? (await sendChatMessage(history, systemPrompt));
 
-        const parsed = parseAkiliAction(reply);
-        if (parsed && user?.id) {
-          const result = await executeAkiliAction(user.id, parsed.action, parsed.params, { isPremium });
+        const parsed = parseAllAkiliActions(reply);
+        if (parsed.actions.length > 0 && user?.id) {
+          const results: string[] = [];
+          for (const { action, params } of parsed.actions) {
+            const result = await executeAkiliAction(user.id, action, params, { isPremium });
+            results.push(result.success ? `✓ ${result.message}` : `✕ ${result.error}`);
+          }
+          const resultText = results.join('\n');
           reply = parsed.cleanReply
-            ? `${parsed.cleanReply}\n\n${result.success ? '✓' : '✕'} ${result.success ? result.message : result.error}`
-            : (result.success ? `✓ ${result.message}` : `✕ ${result.error}`);
+            ? `${parsed.cleanReply}\n\n${resultText}`
+            : resultText;
         }
       }
 
