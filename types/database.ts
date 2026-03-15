@@ -69,6 +69,7 @@ export interface Database {
           start_date: string;
           end_date: string | null;
           bank_account_id: string | null;
+          share_token: string | null;
           created_at: string;
           updated_at: string;
         };

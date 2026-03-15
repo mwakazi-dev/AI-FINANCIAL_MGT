@@ -15,6 +15,11 @@ create index if not exists idx_blog_posts_user_id
 
 alter table public.blog_posts enable row level security;
 
+drop policy if exists "blog_posts_select" on public.blog_posts;
+drop policy if exists "blog_posts_insert" on public.blog_posts;
+drop policy if exists "blog_posts_update" on public.blog_posts;
+drop policy if exists "blog_posts_delete" on public.blog_posts;
+
 -- Anyone authenticated can read all posts
 create policy "blog_posts_select"
   on public.blog_posts for select

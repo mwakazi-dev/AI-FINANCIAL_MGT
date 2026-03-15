@@ -21,6 +21,12 @@ create index if not exists idx_account_transactions_user_date
 alter table public.account_transactions enable row level security;
 
 drop policy if exists "Users can manage own account_transactions" on public.account_transactions;
+drop policy if exists "account_transactions_select" on public.account_transactions;
+drop policy if exists "account_transactions_insert" on public.account_transactions;
+drop policy if exists "account_transactions_update" on public.account_transactions;
+drop policy if exists "account_transactions_delete" on public.account_transactions;
+
+-- Re-create policies (idempotent after DROP above)
 create policy "account_transactions_select"
   on public.account_transactions for select
   using (auth.uid() = user_id);

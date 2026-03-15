@@ -4,6 +4,14 @@
 
 drop policy if exists "Users can manage own budgets" on public.budgets;
 drop policy if exists "Users can manage categories of own budgets" on public.budget_categories;
+drop policy if exists "budgets_select" on public.budgets;
+drop policy if exists "budgets_insert" on public.budgets;
+drop policy if exists "budgets_update" on public.budgets;
+drop policy if exists "budgets_delete" on public.budgets;
+drop policy if exists "budget_categories_select" on public.budget_categories;
+drop policy if exists "budget_categories_insert" on public.budget_categories;
+drop policy if exists "budget_categories_update" on public.budget_categories;
+drop policy if exists "budget_categories_delete" on public.budget_categories;
 
 -- budgets
 create policy "budgets_select" on public.budgets

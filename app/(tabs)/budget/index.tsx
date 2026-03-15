@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   StyleSheet, ScrollView, Pressable, TextInput,
-  ActivityIndicator, Alert, View, Text, Modal, SafeAreaView,
+  ActivityIndicator, Alert, View, Text, Modal, SafeAreaView, Share,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useColorScheme } from '@/components/useColorScheme';
@@ -12,6 +12,12 @@ import { useTourTarget } from '@/contexts/TourContext';
 import { supabase } from '@/lib/supabase';
 import { getBudgetInsights, type BudgetInsight } from '@/lib/ai';
 import { checkBudgetLimit } from '@/lib/subscription';
+import { BUDGET_TEMPLATES, applyTemplate } from '@/lib/budgetTemplates';
+import { getPreviousBudgetRollover, getSmartCategorySuggestions, type SuggestedCategory } from '@/lib/smartCategories';
+import { listUpcomingBills, createBill, deleteBill, formatBillDueDate, type Bill, type BillRecurrence } from '@/lib/bills';
+import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
+import { parseVoiceBudgetInput } from '@/lib/voiceBudgetParser';
+import { getShareLink } from '@/lib/budgetShare';
 import UpgradeModal from '@/components/UpgradeModal';
 import type { Budget as BudgetType, BudgetCategory, BankAccount } from '@/types/database';
 
@@ -39,15 +45,72 @@ export default function BudgetScreen() {
   const [editCatName, setEditCatName] = useState('');
   const [editCatAmount, setEditCatAmount] = useState('');
   const [prevMonthSavings, setPrevMonthSavings] = useState<{ planned: number; spent: number; name: string } | null>(null);
+  const [showTemplatePicker, setShowTemplatePicker] = useState(false);
+  const [creatingFromTemplate, setCreatingFromTemplate] = useState(false);
+  const [suggestedCategories, setSuggestedCategories] = useState<SuggestedCategory[]>([]);
+  const [bills, setBills] = useState<Bill[]>([]);
+  const [showAddBill, setShowAddBill] = useState(false);
+  const [billFormName, setBillFormName] = useState('');
+  const [billFormAmount, setBillFormAmount] = useState('');
+  const [billFormDueDate, setBillFormDueDate] = useState('');
+  const [billFormRecurrence, setBillFormRecurrence] = useState<BillRecurrence>('monthly');
+  const [voiceRecognizing, setVoiceRecognizing] = useState(false);
+  const [voiceAvailable, setVoiceAvailable] = useState(false);
+  const voiceSessionRef = useRef(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareLink, setShareLink] = useState<string | null>(null);
 
   const { t } = useLanguage();
+
+  useEffect(() => {
+    ExpoSpeechRecognitionModule.isRecognitionAvailable().then(setVoiceAvailable);
+  }, []);
+
+  useSpeechRecognitionEvent('start', () => setVoiceRecognizing(true));
+  useSpeechRecognitionEvent('end', () => {
+    setVoiceRecognizing(false);
+    voiceSessionRef.current = false;
+  });
+  useSpeechRecognitionEvent('result', (event) => {
+    if (!voiceSessionRef.current || !event.isFinal) return;
+    const transcript = (event.results as { transcript?: string }[])?.[0]?.transcript ?? '';
+    const parsed = parseVoiceBudgetInput(transcript);
+    if (parsed) {
+      setNewCategoryName(parsed.category);
+      setNewCategoryAmount(String(parsed.amount));
+    }
+  });
+
+  const startVoiceInput = async () => {
+    if (!voiceAvailable) {
+      Alert.alert(t('error'), t('voice_not_available') ?? 'Voice input is not supported on this device.');
+      return;
+    }
+    const { granted } = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+    if (!granted) {
+      Alert.alert(t('error'), t('voice_permission_denied') ?? 'Microphone permission is required for voice input.');
+      return;
+    }
+    voiceSessionRef.current = true;
+    try {
+      await ExpoSpeechRecognitionModule.start({ lang: 'en-US', interimResults: true, continuous: false });
+    } catch (e) {
+      voiceSessionRef.current = false;
+      Alert.alert(t('error'), (e as Error).message);
+    }
+  };
+
+  const stopVoiceInput = () => {
+    ExpoSpeechRecognitionModule.stop();
+  };
+
   const income = profile?.monthly_income ?? 0;
   const currency = profile?.currency ?? 'USD';
 
   const loadBudgets = useCallback(async () => {
     if (!user?.id) return;
     const { data } = await supabase
-      .from('budgets').select('*').eq('user_id', user.id)
+      .from('budgets').select('*')
       .order('created_at', { ascending: false });
     const list = (data ?? []) as BudgetType[];
     setBudgets(list);
@@ -88,9 +151,44 @@ export default function BudgetScreen() {
     setPrevMonthSavings({ planned, spent, name: prev.name });
   }, [selectedBudgetId, user?.id, budgets]);
 
-  useFocusEffect(useCallback(() => { loadBudgets(); loadAccounts(); }, [loadBudgets, loadAccounts]));
+  const loadBills = useCallback(async () => {
+    if (!user?.id) return;
+    const list = await listUpcomingBills(user.id, 31);
+    setBills(list);
+  }, [user?.id]);
+
+  const startVoiceInput = useCallback(async () => {
+    if (!voiceAvailable) {
+      Alert.alert(t('error'), t('voice_not_available') ?? 'Voice input is not available on this device.');
+      return;
+    }
+    const result = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+    if (!result.granted) {
+      Alert.alert(t('error'), t('voice_permission_denied') ?? 'Microphone permission is required for voice input.');
+      return;
+    }
+    voiceSessionRef.current = true;
+    try {
+      await ExpoSpeechRecognitionModule.start({ lang: 'en-US', interimResults: false, continuous: false });
+    } catch (e) {
+      voiceSessionRef.current = false;
+      Alert.alert(t('error'), (e as Error).message);
+    }
+  }, [voiceAvailable, t]);
+
+  const stopVoiceInput = useCallback(() => {
+    ExpoSpeechRecognitionModule.stop();
+  }, []);
+
+  useFocusEffect(useCallback(() => { loadBudgets(); loadAccounts(); loadBills(); }, [loadBudgets, loadAccounts, loadBills]));
   useEffect(() => { loadCategories(); }, [loadCategories]);
   useEffect(() => { loadPreviousMonthSavings(); }, [loadPreviousMonthSavings]);
+
+  useEffect(() => {
+    if (!showAddCategory || !user?.id) { setSuggestedCategories([]); return; }
+    const total = selectedBudget?.total_amount ?? income ?? 0;
+    getSmartCategorySuggestions(user.id, total, 8).then(setSuggestedCategories);
+  }, [showAddCategory, user?.id, selectedBudget?.total_amount, income]);
 
   const linkBudgetToAccount = async (accountId: string | null) => {
     if (!selectedBudgetId || !user?.id) return;
@@ -129,11 +227,13 @@ export default function BudgetScreen() {
     }
   };
 
-  const openEditBudget = () => {
-    if (!selectedBudget) return;
-    setEditBudgetName(selectedBudget.name);
-    setEditBudgetAmount(String(selectedBudget.total_amount));
-    setEditBudgetPeriod(selectedBudget.period ?? 'monthly');
+  const openEditBudget = (budget?: BudgetType) => {
+    const toEdit = budget ?? selectedBudget;
+    if (!toEdit) return;
+    if (budget) setSelectedBudgetId(budget.id);
+    setEditBudgetName(toEdit.name ?? '');
+    setEditBudgetAmount(String(toEdit.total_amount ?? 0));
+    setEditBudgetPeriod(toEdit.period ?? 'monthly');
     setShowEditBudget(true);
   };
 
@@ -194,28 +294,118 @@ export default function BudgetScreen() {
     const end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
     const endStr = end.toISOString().slice(0, 10);
 
-    // Prevent duplicate budget for same month
-    const alreadyExists = budgets.some(
-      (b) => b.start_date === startStr || (b.start_date && b.end_date && b.start_date <= startStr && b.end_date >= startStr)
-    );
-    if (alreadyExists) {
-      Alert.alert(
-        t('budget_duplicate_title') ?? 'Budget exists',
-        t('budget_duplicate_message') ?? 'You already have a budget for this month. Use the tabs above to switch between budgets, or add categories to the current one.',
-        [{ text: 'OK' }]
+    // Free tier: one budget per month. Premium: allow multiple per month.
+    if (limit.tier === 'free') {
+      const alreadyExists = budgets.some(
+        (b) => b.start_date === startStr || (b.start_date && b.end_date && b.start_date <= startStr && b.end_date >= startStr)
       );
-      return;
+      if (alreadyExists) {
+        Alert.alert(
+          t('budget_duplicate_title') ?? 'Budget exists',
+          t('budget_duplicate_message') ?? 'You already have a budget for this month. Use the tabs above to switch between budgets, or add categories to the current one.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
     }
+
+    const monthYear = start.toLocaleString('default', { month: 'long', year: 'numeric' });
+    const sameMonthCount = budgets.filter(
+      (b) => b.start_date === startStr || (b.start_date && b.end_date && b.start_date <= startStr && b.end_date >= startStr)
+    ).length;
+    const budgetName = sameMonthCount > 0 ? `${monthYear} Budget (${sameMonthCount + 1})` : `${monthYear} Budget`;
 
     const { error } = await (supabase.from('budgets') as any).insert({
       user_id: user.id,
-      name: `${start.toLocaleString('default', { month: 'long', year: 'numeric' })} Budget`,
+      name: budgetName,
       period: 'monthly', total_amount: income || 0,
       start_date: startStr,
       end_date: endStr,
     });
     if (error) Alert.alert('Error', error.message);
     else loadBudgets();
+  };
+
+  const openTemplatePicker = async () => {
+    if (!user?.id) return;
+    const limit = await checkBudgetLimit(user.id);
+    if (!limit.allowed) {
+      setShowUpgrade(true);
+      return;
+    }
+    // Only block duplicate same-month budget for free tier; premium can have multiple
+    if (limit.tier === 'free') {
+      const start = new Date();
+      const startStr = start.toISOString().slice(0, 10);
+      const alreadyExists = budgets.some(
+        (b) => b.start_date === startStr || (b.start_date && b.end_date && b.start_date <= startStr && b.end_date >= startStr)
+      );
+      if (alreadyExists) {
+        Alert.alert(
+          t('budget_duplicate_title') ?? 'Budget exists',
+          t('budget_duplicate_message') ?? 'You already have a budget for this month.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+    }
+    setShowTemplatePicker(true);
+  };
+
+  const createBudgetFromTemplate = async (templateId: string, includeRollover: boolean) => {
+    if (!user?.id) return;
+    const template = BUDGET_TEMPLATES.find((t) => t.id === templateId);
+    if (!template) return;
+    setCreatingFromTemplate(true);
+    setShowTemplatePicker(false);
+    const start = new Date();
+    const startStr = start.toISOString().slice(0, 10);
+    const end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
+    const endStr = end.toISOString().slice(0, 10);
+    const totalAmount = income || 0;
+    let cats = applyTemplate(template, totalAmount);
+    if (includeRollover && totalAmount > 0) {
+      const rollover = await getPreviousBudgetRollover(user.id, startStr);
+      for (const r of rollover) {
+        const idx = cats.findIndex((c) => c.name.toLowerCase().includes(r.name.toLowerCase()) || r.name.toLowerCase().includes(c.name.toLowerCase()));
+        if (idx >= 0) cats[idx].planned_amount += r.unspent;
+        else cats.push({ name: r.name, planned_amount: r.unspent });
+      }
+    }
+    const monthYear = start.toLocaleString('default', { month: 'long', year: 'numeric' });
+    const budgetName = includeRollover
+      ? `${monthYear} - ${template.name} (Rollover)`
+      : `${monthYear} - ${template.name}`;
+    const { data: budgetData, error: budgetError } = await (supabase.from('budgets') as any)
+      .insert({
+        user_id: user.id,
+        name: budgetName,
+        period: 'monthly',
+        total_amount: totalAmount,
+        start_date: startStr,
+        end_date: endStr,
+      })
+      .select('id')
+      .single();
+    if (budgetError) {
+      Alert.alert('Error', budgetError.message);
+      setCreatingFromTemplate(false);
+      return;
+    }
+    const budgetId = (budgetData as { id: string }).id;
+    if (cats.length > 0) {
+      await (supabase.from('budget_categories') as any).insert(
+        cats.map((c) => ({
+          budget_id: budgetId,
+          name: c.name,
+          planned_amount: c.planned_amount,
+          spent_amount: 0,
+          icon: c.icon ?? null,
+        }))
+      );
+    }
+    setCreatingFromTemplate(false);
+    loadBudgets();
   };
 
   const selectedBudget = budgets.find((b) => b.id === selectedBudgetId);
@@ -241,7 +431,7 @@ export default function BudgetScreen() {
       {/* ── Header ── */}
       <View style={styles.pageHeader}>
         <Text style={[styles.pageTitle, { color: colors.text }]}>{t('budget_title')}</Text>
-        <Pressable style={[styles.newBtn, { backgroundColor: colors.tint }]} onPress={createBudget}>
+        <Pressable style={[styles.newBtn, { backgroundColor: colors.tint }]} onPress={openTemplatePicker}>
           <Text style={styles.newBtnText}>+ {t('add')}</Text>
         </Pressable>
       </View>
@@ -253,7 +443,7 @@ export default function BudgetScreen() {
           <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
             {t('budget_empty_sub')}
           </Text>
-          <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={createBudget}>
+          <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={openTemplatePicker}>
             <Text style={styles.primaryBtnText}>{t('budget_add')}</Text>
           </Pressable>
         </View>
@@ -270,7 +460,9 @@ export default function BudgetScreen() {
                     backgroundColor: sel ? colors.tint : colors.card,
                     borderColor: sel ? colors.tint : colors.border,
                   }]}
-                  onPress={() => setSelectedBudgetId(b.id)}>
+                  onPress={() => setSelectedBudgetId(b.id)}
+                  onLongPress={() => openEditBudget(b)}
+                  delayLongPress={400}>
                   <Text style={[styles.budgetChipText, { color: sel ? '#fff' : colors.text }]} numberOfLines={1} ellipsizeMode="tail">
                     {b.name}
                   </Text>
@@ -290,6 +482,22 @@ export default function BudgetScreen() {
                       <Pressable onPress={openEditBudget} hitSlop={8} style={[styles.editIconBtn, { backgroundColor: colors.tint + '20' }]}>
                         <Text style={{ fontSize: 14 }}>✏️</Text>
                       </Pressable>
+                      {selectedBudget.user_id === user?.id && (
+                        <Pressable
+                          hitSlop={8}
+                          style={[styles.editIconBtn, { backgroundColor: colors.tint + '20' }]}
+                          onPress={async () => {
+                            const link = await getShareLink(selectedBudget.id);
+                            if (link) {
+                              setShareLink(link.link);
+                              setShowShareModal(true);
+                            } else {
+                              Alert.alert(t('error'), t('budget_share_error') ?? 'Could not get share link');
+                            }
+                          }}>
+                          <Text style={{ fontSize: 14 }}>🔗</Text>
+                        </Pressable>
+                      )}
                     </View>
                     <Text style={[styles.summaryTotal, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
                       {currency} {Number(selectedBudget.total_amount).toLocaleString()}
@@ -346,6 +554,121 @@ export default function BudgetScreen() {
                   <Text style={[styles.linkedAccountChevron, { color: colors.textSecondary }]}>›</Text>
                 </Pressable>
               </View>
+
+              {/* Upcoming bills */}
+              <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <View style={styles.sectionHeader}>
+                  <Text style={[styles.sectionTitle, { color: colors.text }]}>🔔 {t('bills_upcoming')}</Text>
+                  <Pressable onPress={() => { setBillFormName(''); setBillFormAmount(''); setBillFormDueDate(''); setBillFormRecurrence('monthly'); setShowAddBill(true); }}>
+                    <Text style={[styles.sectionAction, { color: colors.tint }]}>+ {t('bills_add')}</Text>
+                  </Pressable>
+                </View>
+                {bills.length === 0 ? (
+                  <Text style={[styles.emptyCats, { color: colors.textSecondary }]}>{t('bills_empty')}</Text>
+                ) : (
+                  bills.map((bill) => (
+                    <View key={bill.id} style={[styles.catRow, { borderBottomColor: colors.border }]}>
+                      <View style={styles.catTop}>
+                        <View style={styles.catNameWrap}>
+                          <Text style={[styles.catName, { color: colors.text }]} numberOfLines={1}>{bill.name}</Text>
+                          <Text style={[styles.catPct, { color: colors.textSecondary }]}>{formatBillDueDate(bill.due_date)}</Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <Text style={[styles.catAmounts, { color: colors.text }]}>{bill.currency} {Number(bill.amount).toLocaleString()}</Text>
+                          <Pressable onPress={() => Alert.alert(t('delete'), `${t('bills_upcoming')}: ${bill.name}`, [
+                            { text: t('cancel'), style: 'cancel' },
+                            { text: t('delete'), style: 'destructive', onPress: async () => {
+                              const ok = await deleteBill(user!.id, bill.id);
+                              if (ok) loadBills();
+                            }},
+                          ])} hitSlop={8}>
+                            <Text style={{ fontSize: 14 }}>🗑️</Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    </View>
+                  ))
+                )}
+              </View>
+
+              {/* Add bill modal */}
+              <Modal visible={showAddBill} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowAddBill(false)}>
+                <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
+                  <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
+                    <Text style={[styles.pickerTitle, { color: colors.text }]}>{t('bills_add')}</Text>
+                    <Pressable onPress={() => setShowAddBill(false)}>
+                      <Text style={[styles.pickerDone, { color: colors.tint }]}>{t('done')}</Text>
+                    </Pressable>
+                  </View>
+                  <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20 }} keyboardShouldPersistTaps="handled">
+                    <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>{t('bills_name')}</Text>
+                    <TextInput
+                      style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card, marginBottom: 16 }]}
+                      placeholder="e.g. Rent"
+                      placeholderTextColor={colors.textSecondary}
+                      value={billFormName}
+                      onChangeText={setBillFormName}
+                    />
+                    <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>{t('bills_amount')} ({currency})</Text>
+                    <TextInput
+                      style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card, marginBottom: 16 }]}
+                      placeholder="0"
+                      placeholderTextColor={colors.textSecondary}
+                      value={billFormAmount}
+                      onChangeText={setBillFormAmount}
+                      keyboardType="decimal-pad"
+                    />
+                    <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>{t('bills_due_date')} (YYYY-MM-DD)</Text>
+                    <TextInput
+                      style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card, marginBottom: 16 }]}
+                      placeholder="2025-03-20"
+                      placeholderTextColor={colors.textSecondary}
+                      value={billFormDueDate}
+                      onChangeText={setBillFormDueDate}
+                    />
+                    <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>{t('bills_recurrence')}</Text>
+                    <View style={{ flexDirection: 'row', gap: 10, marginBottom: 24, flexWrap: 'wrap' }}>
+                      {(['none', 'monthly', 'yearly'] as BillRecurrence[]).map((r) => (
+                        <Pressable
+                          key={r}
+                          style={[
+                            styles.periodChip,
+                            { backgroundColor: billFormRecurrence === r ? colors.tint : colors.card, borderColor: billFormRecurrence === r ? colors.tint : colors.border },
+                          ]}
+                          onPress={() => setBillFormRecurrence(r)}>
+                          <Text style={{ color: billFormRecurrence === r ? '#fff' : colors.text, fontWeight: '600' }}>
+                            {r === 'none' ? t('bills_recurrence_none') : r === 'monthly' ? t('bills_recurrence_monthly') : t('bills_recurrence_yearly')}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    <Pressable
+                      style={[styles.primaryBtn, { backgroundColor: colors.tint }]}
+                      onPress={async () => {
+                        if (!user?.id || !billFormName.trim() || !billFormAmount.trim() || !billFormDueDate.trim()) return;
+                        const amount = parseFloat(billFormAmount);
+                        if (isNaN(amount) || amount <= 0) return;
+                        const { bill: created, error } = await createBill(user.id, {
+                          name: billFormName.trim(),
+                          amount,
+                          currency,
+                          due_date: billFormDueDate.trim(),
+                          recurrence: billFormRecurrence,
+                        });
+                        if (error) Alert.alert(t('error'), error);
+                        else {
+                          setShowAddBill(false);
+                          setBillFormName('');
+                          setBillFormAmount('');
+                          setBillFormDueDate('');
+                          loadBills();
+                        }
+                      }}>
+                      <Text style={styles.primaryBtnText}>{t('bills_add')}</Text>
+                    </Pressable>
+                  </ScrollView>
+                </SafeAreaView>
+              </Modal>
 
               {/* Account picker modal */}
               <Modal visible={showAccountPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowAccountPicker(false)}>
@@ -428,6 +751,34 @@ export default function BudgetScreen() {
                 </SafeAreaView>
               </Modal>
 
+              {/* Share budget modal */}
+              <Modal visible={showShareModal} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowShareModal(false)}>
+                <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
+                  <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
+                    <Text style={[styles.pickerTitle, { color: colors.text }]}>{t('budget_share_title') ?? 'Share budget'}</Text>
+                    <Pressable onPress={() => setShowShareModal(false)}>
+                      <Text style={[styles.pickerDone, { color: colors.tint }]}>{t('done')}</Text>
+                    </Pressable>
+                  </View>
+                  <View style={{ padding: 20 }}>
+                    <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>{t('budget_share_hint') ?? 'Send this link to invite household members:'}</Text>
+                    {shareLink && (
+                      <TextInput
+                        style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card, marginBottom: 16 }]}
+                        value={shareLink}
+                        editable={false}
+                        selectTextOnFocus
+                      />
+                    )}
+                    <Pressable
+                      style={[styles.primaryBtn, { backgroundColor: colors.tint }]}
+                      onPress={() => shareLink && Share.share({ message: shareLink, title: t('budget_share_title') ?? 'Share budget' })}>
+                      <Text style={styles.primaryBtnText}>{t('budget_share_btn') ?? 'Share link'}</Text>
+                    </Pressable>
+                  </View>
+                </SafeAreaView>
+              </Modal>
+
               {/* Categories */}
               <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.sectionHeader}>
@@ -441,6 +792,23 @@ export default function BudgetScreen() {
 
                 {showAddCategory && (
                   <View style={[styles.addCatForm, { backgroundColor: colors.background, borderRadius: 12, padding: 14, marginBottom: 16 }]}>
+                    {suggestedCategories.length > 0 && (
+                      <View style={{ marginBottom: 12 }}>
+                        <Text style={[styles.sectionHeader, { color: colors.textSecondary, marginBottom: 8 }]}>Suggested from past spending</Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                          {suggestedCategories.map((s) => (
+                            <Pressable
+                              key={s.name}
+                              style={[styles.periodChip, { backgroundColor: colors.card, borderColor: colors.border }]}
+                              onPress={() => { setNewCategoryName(s.name); setNewCategoryAmount(String(s.suggestedAmount)); }}>
+                              <Text style={[styles.periodChipText, { color: colors.text }]} numberOfLines={1}>
+                                {s.name} — {currency} {s.suggestedAmount.toLocaleString()}
+                              </Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      </View>
+                    )}
                     <TextInput
                       style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
                       placeholder={t('budget_cat_name')}
@@ -454,6 +822,15 @@ export default function BudgetScreen() {
                       value={newCategoryAmount} onChangeText={setNewCategoryAmount}
                       keyboardType="decimal-pad"
                     />
+                    {voiceAvailable && (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                        <Pressable
+                          style={[styles.primaryBtn, { flex: 1, backgroundColor: voiceRecognizing ? colors.negative : colors.tint }]}
+                          onPress={voiceRecognizing ? stopVoiceInput : startVoiceInput}>
+                          <Text style={styles.primaryBtnText}>{voiceRecognizing ? '⏹ Stop' : '🎤 ' + (t('voice_add_hint') ?? 'Voice input')}</Text>
+                        </Pressable>
+                      </View>
+                    )}
                     <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={addCategory}>
                       <Text style={styles.primaryBtnText}>{t('budget_add_cat')}</Text>
                     </Pressable>
@@ -568,6 +945,54 @@ export default function BudgetScreen() {
         </>
       )}
     </ScrollView>
+
+    {/* Template picker modal */}
+    <Modal visible={showTemplatePicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowTemplatePicker(false)}>
+      <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
+        <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
+          <Text style={[styles.pickerTitle, { color: colors.text }]}>Choose a template</Text>
+          <Pressable onPress={() => setShowTemplatePicker(false)}>
+            <Text style={[styles.pickerDone, { color: colors.tint }]}>{t('cancel')}</Text>
+          </Pressable>
+        </View>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20 }} showsVerticalScrollIndicator={false}>
+          <Text style={[styles.sectionHeader, { color: colors.textSecondary, marginBottom: 16 }]}>
+            One-tap budget setup based on your income ({currency} {income.toLocaleString()})
+          </Text>
+          {BUDGET_TEMPLATES.map((template) => (
+            <Pressable
+              key={template.id}
+              style={[styles.templateCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+              onPress={() => createBudgetFromTemplate(template.id, false)}>
+              <Text style={[styles.templateName, { color: colors.text }]}>{template.name}</Text>
+              <Text style={[styles.templateDesc, { color: colors.textSecondary }]}>{template.description}</Text>
+            </Pressable>
+          ))}
+          <Text style={[styles.sectionHeader, { color: colors.textSecondary, marginTop: 24, marginBottom: 12 }]}>
+            With rollover from last month
+          </Text>
+          {BUDGET_TEMPLATES.map((template) => (
+            <Pressable
+              key={`${template.id}-rollover`}
+              style={[styles.templateCard, { backgroundColor: colors.card, borderColor: colors.tint }]}
+              onPress={() => createBudgetFromTemplate(template.id, true)}>
+              <Text style={[styles.templateName, { color: colors.text }]}>{template.name} + Rollover</Text>
+              <Text style={[styles.templateDesc, { color: colors.textSecondary }]}>Include unspent amounts from last month</Text>
+            </Pressable>
+          ))}
+          <Pressable style={[styles.primaryBtn, { backgroundColor: colors.border, marginTop: 24 }]} onPress={() => { setShowTemplatePicker(false); createBudget(); }}>
+            <Text style={[styles.primaryBtnText, { color: colors.text }]}>Start from scratch</Text>
+          </Pressable>
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+
+    {creatingFromTemplate && (
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color={colors.tint} />
+      </View>
+    )}
+
     <UpgradeModal visible={showUpgrade} onClose={() => setShowUpgrade(false)} />
     </View>
   );
@@ -682,10 +1107,15 @@ const styles = StyleSheet.create({
 
   editIconBtn: { padding: 6, borderRadius: 8 },
   periodChip: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
+  periodChipText: { fontSize: 14, fontWeight: '600' },
 
   insightSummary: { fontSize: 14, lineHeight: 22, marginBottom: 12 },
   riskBadge: { borderRadius: 10, padding: 10, marginBottom: 12 },
   riskBadgeText: { fontSize: 13, fontWeight: '600' },
   suggestionRow: { borderLeftWidth: 3, paddingLeft: 12, marginBottom: 10 },
   suggestionText: { fontSize: 13, lineHeight: 20 },
+
+  templateCard: { borderRadius: 16, borderWidth: 1, padding: 16, marginBottom: 12 },
+  templateName: { fontSize: 17, fontWeight: '700', marginBottom: 4 },
+  templateDesc: { fontSize: 13, lineHeight: 18 },
 });

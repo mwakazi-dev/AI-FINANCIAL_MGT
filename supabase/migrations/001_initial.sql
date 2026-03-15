@@ -135,8 +135,13 @@ begin
 end;
 $$ language plpgsql;
 
+drop trigger if exists profiles_updated_at on public.profiles;
 create trigger profiles_updated_at before update on public.profiles for each row execute function public.set_updated_at();
+drop trigger if exists budgets_updated_at on public.budgets;
 create trigger budgets_updated_at before update on public.budgets for each row execute function public.set_updated_at();
+drop trigger if exists budget_categories_updated_at on public.budget_categories;
 create trigger budget_categories_updated_at before update on public.budget_categories for each row execute function public.set_updated_at();
+drop trigger if exists chat_sessions_updated_at on public.chat_sessions;
 create trigger chat_sessions_updated_at before update on public.chat_sessions for each row execute function public.set_updated_at();
+drop trigger if exists dashboard_widgets_updated_at on public.dashboard_widgets;
 create trigger dashboard_widgets_updated_at before update on public.dashboard_widgets for each row execute function public.set_updated_at();
