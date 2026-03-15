@@ -8,7 +8,7 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import {
   StyleSheet, ScrollView, TextInput, Pressable,
   KeyboardAvoidingView, Platform, ActivityIndicator,
-  Animated, View, Text, SafeAreaView,
+  Animated, View, Text, SafeAreaView, Modal,
 } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
@@ -27,7 +27,16 @@ import {
   isBudgetCreationIntent, generateBudgetPlan,
   saveBudgetToSupabase, type PendingBudget,
 } from '@/lib/budgetAgent';
+import { buildTodaySummary } from '@/lib/chatSummary';
+import {
+  checkRecognitionAvailable,
+  requestSpeechPermissions,
+  startSpeechRecognition,
+  stopSpeechRecognition,
+  useSpeechRecognitionEvent,
+} from '@/lib/speechRecognition';
 import type { ChatMessage as ChatMessageType, ChatSession } from '@/types/database';
+import Markdown from 'react-native-markdown-display';
 
 const AGENT_NAME = 'Akili';
 // tagline is now provided by t('akili_tagline') which respects language choice
@@ -39,6 +48,34 @@ const SUGGESTIONS = [
   { icon: '📈', text: 'Investment advice' },
   { icon: '🏠', text: 'Help me plan for rent' },
 ];
+const QUICK_EXPENSE = { icon: '💰', textKey: 'akili_quick_expense' as const };
+
+/** Markdown styles for assistant bubbles */
+function markdownStyles(colors: { text: string; textSecondary: string; tint: string }) {
+  return {
+    body: { color: colors.text, fontSize: 15, lineHeight: 23 },
+    text: { color: colors.text },
+    paragraph: { marginTop: 0, marginBottom: 6 },
+    strong: { fontWeight: '700' as const },
+    em: { fontStyle: 'italic' as const },
+    code_inline: { backgroundColor: colors.textSecondary + '20', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+    code_block: { backgroundColor: colors.textSecondary + '20', padding: 12, borderRadius: 8, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', marginVertical: 6 },
+    fence: { backgroundColor: colors.textSecondary + '20', padding: 12, borderRadius: 8, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', marginVertical: 6 },
+    link: { color: colors.tint },
+    bullet_list: { marginVertical: 4 },
+    ordered_list: { marginVertical: 4 },
+    list_item: { marginVertical: 2 },
+  };
+}
+
+const MARKDOWN_STYLES = (textColor: string) => ({
+  body: { color: textColor, fontSize: 15, lineHeight: 23 },
+  paragraph: { marginTop: 0, marginBottom: 6 },
+  strong: { fontWeight: '700' as const },
+  code_inline: { backgroundColor: 'rgba(0,0,0,0.08)', paddingHorizontal: 4, paddingVertical: 2, borderRadius: 4, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  code_block: { backgroundColor: 'rgba(0,0,0,0.08)', padding: 12, borderRadius: 8, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 13 },
+  fence: { backgroundColor: 'rgba(0,0,0,0.08)', padding: 12, borderRadius: 8, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 13 },
+});
 
 /** Three bouncing dots typing indicator */
 function TypingDots({ color }: { color: string }) {
@@ -105,7 +142,60 @@ export default function ChatScreen() {
   const [savingBudget, setSavingBudget] = useState(false);
   const [budgetSaved, setBudgetSaved] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
+  const [todaySummary, setTodaySummary] = useState('');
+  const [voiceRecognizing, setVoiceRecognizing] = useState(false);
+  const [voiceAvailable, setVoiceAvailable] = useState(false);
+  const [showQuickExpense, setShowQuickExpense] = useState(false);
+  const [quickExpenseAmount, setQuickExpenseAmount] = useState('');
+  const [quickExpenseNote, setQuickExpenseNote] = useState('');
+  const [quickExpenseAccountId, setQuickExpenseAccountId] = useState<string | null>(null);
+  const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([]);
+  const [savingExpense, setSavingExpense] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
+  const voiceSessionRef = useRef(false);
+
+  useEffect(() => {
+    checkRecognitionAvailable().then(setVoiceAvailable);
+  }, []);
+
+  useSpeechRecognitionEvent('start', () => setVoiceRecognizing(true));
+  useSpeechRecognitionEvent('end', () => {
+    setVoiceRecognizing(false);
+    voiceSessionRef.current = false;
+  });
+  useSpeechRecognitionEvent('result', (event: { isFinal?: boolean; results?: { transcript?: string }[] }) => {
+    if (!voiceSessionRef.current || !event.isFinal) return;
+    const transcript = (event.results as { transcript?: string }[])?.[0]?.transcript ?? '';
+    if (transcript.trim()) setInput((prev) => (prev ? `${prev} ${transcript}` : transcript).trim());
+  });
+
+  const toggleVoice = async () => {
+    if (!voiceAvailable || loading) return;
+    if (voiceRecognizing) {
+      stopSpeechRecognition();
+      return;
+    }
+    const { granted } = await requestSpeechPermissions();
+    if (!granted) return;
+    voiceSessionRef.current = true;
+    await startSpeechRecognition({ lang: 'en-US', interimResults: true, continuous: true });
+  };
+
+  const loadAccounts = useCallback(async () => {
+    if (!user?.id) return;
+    const { data } = await (supabase as any).from('bank_accounts').select('id, name').eq('user_id', user.id).order('created_at', { ascending: true });
+    setAccounts((data ?? []) as { id: string; name: string }[]);
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (user?.id && canPersist) {
+      buildTodaySummary(user.id).then(setTodaySummary);
+      loadAccounts();
+    } else {
+      setTodaySummary('');
+      setAccounts([]);
+    }
+  }, [user?.id, canPersist, loadAccounts]);
 
   const loadSessions = useCallback(async () => {
     if (!canPersist) { setSessions([]); return; }
@@ -232,6 +322,13 @@ export default function ChatScreen() {
           try {
             ctx = await buildFinancialContext(user.id);
             systemPrompt = ctx.systemPrompt;
+            if (todaySummary) systemPrompt = (systemPrompt ?? '') + `\n\nUser's activity today: ${todaySummary}`;
+            const lastSession = sessions[0];
+            if (lastSession && lastSession.id !== currentSessionId) {
+              const { data: lastMsgs } = await supabase.from('chat_messages').select('role, content').eq('session_id', lastSession.id).order('created_at', { ascending: false }).limit(4);
+              const summary = (lastMsgs ?? []).reverse().map((x: { role: string; content: string }) => `${x.role}: ${x.content.slice(0, 80)}...`).join('\n');
+              if (summary) systemPrompt = (systemPrompt ?? '') + `\n\nLast session (for context):\n${summary}`;
+            }
             localAnswer = handleLocalQuery(text, ctx.data);
           } catch { /* ignore */ }
         }
@@ -361,6 +458,14 @@ export default function ChatScreen() {
           onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
           keyboardShouldPersistTaps="handled">
 
+          {/* Today summary card */}
+          {todaySummary && (
+            <View style={[styles.todaySummaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.todaySummaryLabel, { color: colors.textSecondary }]}>{t('akili_today_summary')}</Text>
+              <Text style={[styles.todaySummaryText, { color: colors.text }]}>{todaySummary}</Text>
+            </View>
+          )}
+
           {/* Empty / welcome state */}
           {isIdle && (
             <View style={styles.welcomeWrap}>
@@ -386,6 +491,14 @@ export default function ChatScreen() {
                       <Text style={[styles.suggestionText, { color: colors.text }]}>{s.text}</Text>
                     </Pressable>
                   ))}
+                  {canPersist && user?.id && (
+                    <Pressable
+                      style={[styles.suggestionChip, { backgroundColor: colors.tintMuted, borderColor: colors.tint }]}
+                      onPress={() => { setShowQuickExpense(true); loadAccounts(); }}>
+                      <Text style={styles.suggestionIcon}>{QUICK_EXPENSE.icon}</Text>
+                      <Text style={[styles.suggestionText, { color: colors.tint }]}>{t(QUICK_EXPENSE.textKey)}</Text>
+                    </Pressable>
+                  )}
                 </View>
               )}
             </View>
@@ -413,9 +526,13 @@ export default function ChatScreen() {
                 ]}>
                   {isTyping
                     ? <TypingDots color={colors.tint} />
-                    : <Text style={[styles.bubbleText, { color: isUser ? '#fff' : colors.text }]}>
-                        {m.content}
-                      </Text>
+                    : isUser
+                      ? <Text style={[styles.bubbleText, { color: '#fff' }]}>{m.content}</Text>
+                      : (
+                          <Markdown style={markdownStyles(colors)}>
+                            {m.content}
+                          </Markdown>
+                        )
                   }
                 </View>
               </View>
@@ -476,12 +593,30 @@ export default function ChatScreen() {
         <View style={[styles.inputBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
           <TextInput
             style={[styles.input, { color: colors.text, backgroundColor: colors.card, borderColor: colors.border }]}
-            placeholder={t('akili_placeholder')}
+            placeholder={voiceRecognizing ? t('akili_listening') : t('akili_placeholder')}
             placeholderTextColor={colors.textSecondary}
             value={input} onChangeText={setInput}
             onSubmitEditing={sendMessage}
-            editable={!loading} multiline maxLength={2000}
+            editable={!loading && !voiceRecognizing} multiline maxLength={2000}
           />
+          {canPersist && user?.id && (
+            <Pressable
+              style={[styles.voiceBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+              onPress={() => { setShowQuickExpense(true); loadAccounts(); }}
+              disabled={loading}
+              accessibilityLabel={t('akili_quick_expense')}>
+              <Text style={[styles.voiceBtnText, { color: colors.text }]}>💰</Text>
+            </Pressable>
+          )}
+          {voiceAvailable && (
+            <Pressable
+              style={[styles.voiceBtn, { backgroundColor: voiceRecognizing ? colors.tint : colors.card, borderColor: colors.border }]}
+              onPress={toggleVoice}
+              disabled={loading}
+              accessibilityLabel={t('akili_voice_input')}>
+              <Text style={[styles.voiceBtnText, { color: voiceRecognizing ? '#fff' : colors.text }]}>🎤</Text>
+            </Pressable>
+          )}
           <Pressable
             style={[styles.sendBtn, {
               backgroundColor: (!input.trim() || loading) ? colors.border : colors.tint,
@@ -494,6 +629,79 @@ export default function ChatScreen() {
         </View>
       </SafeAreaView>
       <UpgradeModal visible={showUpgrade} onClose={() => setShowUpgrade(false)} />
+
+      {/* Quick record expense modal */}
+      <Modal visible={showQuickExpense} animationType="slide" transparent>
+        <Pressable style={styles.modalOverlay} onPress={() => setShowQuickExpense(false)}>
+          <Pressable style={[styles.quickExpenseModal, { backgroundColor: colors.background }]} onPress={(e) => e.stopPropagation()}>
+            <Text style={[styles.quickExpenseTitle, { color: colors.text }]}>{t('akili_quick_expense')}</Text>
+            <TextInput
+              style={[styles.quickExpenseInput, { color: colors.text, backgroundColor: colors.card, borderColor: colors.border }]}
+              placeholder="Amount"
+              placeholderTextColor={colors.textSecondary}
+              keyboardType="decimal-pad"
+              value={quickExpenseAmount}
+              onChangeText={setQuickExpenseAmount}
+            />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.accountPicker}>
+              {accounts.map((a) => (
+                <Pressable
+                  key={a.id}
+                  style={[styles.accountChip, {
+                    backgroundColor: quickExpenseAccountId === a.id ? colors.tint : colors.card,
+                    borderColor: quickExpenseAccountId === a.id ? colors.tint : colors.border,
+                  }]}
+                  onPress={() => setQuickExpenseAccountId((prev) => (prev === a.id ? null : a.id))}>
+                  <Text style={[styles.accountChipText, { color: quickExpenseAccountId === a.id ? '#fff' : colors.text }]}>{a.name}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <TextInput
+              style={[styles.quickExpenseInput, { color: colors.text, backgroundColor: colors.card, borderColor: colors.border }]}
+              placeholder="Note (optional)"
+              placeholderTextColor={colors.textSecondary}
+              value={quickExpenseNote}
+              onChangeText={setQuickExpenseNote}
+            />
+            <View style={styles.quickExpenseActions}>
+              <Pressable style={[styles.quickExpenseCancel, { borderColor: colors.border }]} onPress={() => setShowQuickExpense(false)}>
+                <Text style={[styles.quickExpenseCancelText, { color: colors.textSecondary }]}>{t('cancel')}</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.quickExpenseSubmit, { backgroundColor: colors.tint }]}
+                disabled={savingExpense || !quickExpenseAmount || !quickExpenseAccountId}
+                onPress={async () => {
+                  const amount = parseFloat(quickExpenseAmount.replace(/[,\s]/g, ''));
+                  const acc = accounts.find((a) => a.id === quickExpenseAccountId);
+                  if (!user?.id || !acc || isNaN(amount) || amount <= 0) return;
+                  setSavingExpense(true);
+                  const result = await executeAkiliAction(user.id, 'add_transaction', {
+                    type: 'withdrawal',
+                    amount,
+                    account_id: acc.id,
+                    account_name: acc.name,
+                    note: quickExpenseNote.trim() || undefined,
+                  }, { isPremium: isPremium || false });
+                  setSavingExpense(false);
+                  setShowQuickExpense(false);
+                  setQuickExpenseAmount('');
+                  setQuickExpenseNote('');
+                  setQuickExpenseAccountId(null);
+                  if (result.success) {
+                    appendMessage({
+                      id: '', session_id: currentSessionId ?? 'local', role: 'assistant',
+                      content: `✓ ${result.message}`,
+                      metadata: null, created_at: new Date().toISOString(),
+                    });
+                    buildTodaySummary(user.id).then(setTodaySummary);
+                  }
+                }}>
+                {savingExpense ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.quickExpenseSubmitText}>✓ Record</Text>}
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -592,4 +800,34 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   sendBtnText: { color: '#fff', fontSize: 22, fontWeight: '800', lineHeight: 26 },
+  voiceBtn: {
+    width: 46, height: 46, borderRadius: 23,
+    alignItems: 'center', justifyContent: 'center', borderWidth: 1,
+  },
+  voiceBtnText: { fontSize: 22 },
+  todaySummaryCard: {
+    marginHorizontal: 16, marginTop: 12, marginBottom: 8, padding: 14,
+    borderRadius: 14, borderWidth: 1,
+  },
+  todaySummaryLabel: { fontSize: 12, fontWeight: '600', marginBottom: 4 },
+  todaySummaryText: { fontSize: 14, lineHeight: 20 },
+  modalOverlay: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end', padding: 16,
+  },
+  quickExpenseModal: {
+    borderRadius: 20, padding: 20, gap: 14,
+  },
+  quickExpenseTitle: { fontSize: 18, fontWeight: '700', marginBottom: 4 },
+  quickExpenseInput: {
+    borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16,
+  },
+  accountPicker: { marginVertical: 4 },
+  accountChip: { marginRight: 8, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, borderWidth: 1 },
+  accountChipText: { fontSize: 14, fontWeight: '600' },
+  quickExpenseActions: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  quickExpenseCancel: { flex: 1, paddingVertical: 13, borderRadius: 14, borderWidth: 1, alignItems: 'center' },
+  quickExpenseCancelText: { fontWeight: '700', fontSize: 14 },
+  quickExpenseSubmit: { flex: 1, paddingVertical: 13, borderRadius: 14, alignItems: 'center' },
+  quickExpenseSubmitText: { color: '#fff', fontWeight: '700', fontSize: 14 },
 });
