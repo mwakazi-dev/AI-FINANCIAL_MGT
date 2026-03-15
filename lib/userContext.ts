@@ -10,6 +10,7 @@ export type BankAccountData = {
   account_type: string;
   balance: number;
   currency: string;
+  color: string | null;
 };
 
 export type BudgetData = {
@@ -88,7 +89,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
   ] = await Promise.all([
     (supabase as any)
       .from('bank_accounts')
-      .select('id, name, account_type, balance, currency')
+      .select('id, name, account_type, balance, currency, color')
       .eq('user_id', userId),
     supabase
       .from('budgets')
@@ -198,8 +199,10 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
     accounts.length > 0
       ? accounts
           .map(
-            (a) =>
-              `  - ${a.name} (${a.account_type ?? 'account'}): ${a.currency ?? currency} ${Number(a.balance).toLocaleString()}`
+            (a) => {
+              const colorPart = (a as BankAccountData & { color?: string | null }).color ? `, color: ${(a as BankAccountData & { color?: string | null }).color}` : '';
+              return `  - ${a.name} (${a.account_type ?? 'account'}): ${a.currency ?? currency} ${Number(a.balance).toLocaleString()}${colorPart}`;
+            }
           )
           .join('\n')
       : '  (none — user adds them in the Accounts tab)';
@@ -309,8 +312,8 @@ Examples:
 - User: "Create a savings account called Emergency with 10000" → output: AKILI_ACTION:{"action":"create_account","params":{"name":"Emergency","account_type":"savings","balance":10000}}
 
 Valid actions (use account_name or budget_name when you don't have id):
-- create_account: {"action":"create_account","params":{"name":"...","account_type":"checking|savings|credit|investment|other","balance":0,"currency":"USD"}}
-- update_account: {"action":"update_account","params":{"account_name":"...","name":"...","balance":0,"currency":"..."}}
+- create_account: {"action":"create_account","params":{"name":"...","account_type":"checking|savings|credit|investment|other","balance":0,"currency":"USD","color":"#0D9488"}} — color is optional hex (e.g. #0D9488, #7C3AED, #2563EB)
+- update_account: {"action":"update_account","params":{"account_name":"...","name":"...","balance":0,"currency":"...","color":"#0D9488"}} — use color to change account card color (hex)
 - delete_account: {"action":"delete_account","params":{"account_name":"..."}}
 - delete_all_accounts: {"action":"delete_all_accounts","params":{}}
 - add_transaction: {"action":"add_transaction","params":{"account_name":"...","type":"deposit|withdrawal|transfer","amount":100,"note":"...","transfer_to_account_name":"..."}}

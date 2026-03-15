@@ -47,8 +47,8 @@ export type AkiliAction =
   | 'delete_goal';
 
 export type AkiliParams = {
-  create_account?: { name: string; account_type?: string; balance?: number; currency?: string };
-  update_account?: { account_id?: string; account_name?: string; name?: string; balance?: number; currency?: string };
+  create_account?: { name: string; account_type?: string; balance?: number; currency?: string; color?: string };
+  update_account?: { account_id?: string; account_name?: string; name?: string; balance?: number; currency?: string; color?: string };
   delete_account?: { account_id?: string; account_name?: string };
   delete_all_accounts?: Record<string, never>;
   add_transaction?: {
@@ -140,12 +140,15 @@ export async function executeAkiliAction(
         const accountType = ['checking', 'savings', 'credit', 'investment', 'other'].includes(type) ? type : 'other';
         const balance = Number(p.balance) || 0;
         const currency = (p.currency ?? 'USD').trim() || 'USD';
+        const color = p.color?.trim();
+        const validColor = color && /^#[0-9A-Fa-f]{6}$/.test(color) ? color : null;
         const { error } = await (supabase as any).from('bank_accounts').insert({
           user_id: userId,
           name: p.name.trim(),
           account_type: accountType,
           balance,
           currency,
+          ...(validColor && { color: validColor }),
         });
         if (error) return { success: false, message: '', error: error.message };
         return { success: true, message: `Created account "${p.name.trim()}" with balance ${currency} ${balance.toLocaleString()}.` };
@@ -159,6 +162,8 @@ export async function executeAkiliAction(
         if (p?.name?.trim()) updates.name = p.name.trim();
         if (typeof p?.balance === 'number') updates.balance = p.balance;
         if (p?.currency?.trim()) updates.currency = p.currency.trim();
+        const color = p?.color?.trim();
+        if (color && /^#[0-9A-Fa-f]{6}$/.test(color)) updates.color = color;
         if (Object.keys(updates).length === 0) return { success: false, message: '', error: 'Nothing to update' };
         const { error } = await (supabase as any).from('bank_accounts').update(updates).eq('id', acc.id).eq('user_id', userId);
         if (error) return { success: false, message: '', error: error.message };

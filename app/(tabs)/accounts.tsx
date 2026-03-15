@@ -31,7 +31,12 @@ const ACCOUNT_TYPES: { value: BankAccount['account_type']; label: string; emoji:
   { value: 'other',      label: 'Other',      emoji: '📋' },
 ];
 
-const ACCOUNT_BG = ['#0D9488', '#7C3AED', '#2563EB', '#D97706', '#059669'];
+/** Preset colors for account cards; user can pick one per account. */
+const ACCOUNT_COLORS = ['#0D9488', '#7C3AED', '#2563EB', '#D97706', '#059669', '#DC2626', '#0891B2', '#4F46E5'];
+
+function getAccountColor(account: BankAccount, index: number): string {
+  return (account as BankAccount & { color?: string | null }).color ?? ACCOUNT_COLORS[index % ACCOUNT_COLORS.length];
+}
 
 const TX_TYPES: { value: TransactionType; labelKey: 'tx_deposit' | 'tx_withdrawal' | 'tx_transfer'; emoji: string }[] = [
   { value: 'deposit',    labelKey: 'tx_deposit',    emoji: '📥' },
@@ -52,6 +57,7 @@ export default function AccountsScreen() {
   const [accountType, setAccountType] = useState<BankAccount['account_type']>('checking');
   const [balance, setBalance] = useState('');
   const [currency, setCurrency] = useState(profile?.currency ?? 'USD');
+  const [accountColor, setAccountColor] = useState(ACCOUNT_COLORS[0]!);
   const [saving, setSaving] = useState(false);
 
   // Account detail (activity) modal
@@ -129,13 +135,15 @@ export default function AccountsScreen() {
       return;
     }
     setEditingId(null); setName(''); setAccountType('checking');
-    setBalance(''); setCurrency(profile?.currency ?? 'USD'); setShowForm(true);
+    setBalance(''); setCurrency(profile?.currency ?? 'USD');
+    setAccountColor(ACCOUNT_COLORS[0]!); setShowForm(true);
   };
 
   const openEdit = (a: BankAccount) => {
     setEditingId(a.id); setName(a.name);
     setAccountType(a.account_type ?? 'checking');
-    setBalance(String(a.balance)); setCurrency(a.currency); setShowForm(true);
+    setBalance(String(a.balance)); setCurrency(a.currency);
+    setAccountColor(getAccountColor(a, 0)); setShowForm(true);
   };
 
   const closeForm = () => { setShowForm(false); setEditingId(null); };
@@ -150,7 +158,7 @@ export default function AccountsScreen() {
     await ensureSession(session);
     if (editingId) {
       const { error } = await (supabase.from('bank_accounts') as any)
-        .update({ name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD' })
+        .update({ name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD', color: accountColor })
         .eq('id', editingId).eq('user_id', user.id);
       if (error) Alert.alert(t('error'), error.message);
       else { closeForm(); loadAccounts(); }
@@ -162,7 +170,7 @@ export default function AccountsScreen() {
         return;
       }
       const { error } = await (supabase.from('bank_accounts') as any)
-        .insert({ user_id: user.id, name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD' });
+        .insert({ user_id: user.id, name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD', color: accountColor });
       if (error) Alert.alert(t('error'), error.message);
       else { closeForm(); loadAccounts(); }
     }
@@ -290,7 +298,7 @@ export default function AccountsScreen() {
         ) : (
           accounts.map((a, idx) => {
             const typeInfo = ACCOUNT_TYPES.find((x) => x.value === a.account_type) ?? ACCOUNT_TYPES[0];
-            const cardBg = ACCOUNT_BG[idx % ACCOUNT_BG.length];
+            const cardBg = getAccountColor(a, idx);
             const balPct = totalBalance > 0 ? (a.balance / totalBalance) * 100 : 0;
             return (
               <Pressable key={a.id} style={[styles.accountCard, { backgroundColor: cardBg }]}
@@ -363,6 +371,13 @@ export default function AccountsScreen() {
             <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
               placeholder="USD" placeholderTextColor={colors.textSecondary}
               value={currency} onChangeText={setCurrency} autoCapitalize="characters" />
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('accounts_color')}</Text>
+            <View style={styles.colorRow}>
+              {ACCOUNT_COLORS.map((c) => (
+                <Pressable key={c} style={[styles.colorDot, { backgroundColor: c }, accountColor === c && styles.colorDotSelected]}
+                  onPress={() => setAccountColor(c)} />
+              ))}
+            </View>
             <Pressable style={[styles.saveBtn, { backgroundColor: colors.tint }]}
               onPress={save} disabled={saving}>
               {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>{t('save')}</Text>}
@@ -591,6 +606,9 @@ const styles = StyleSheet.create({
   },
   typeEmoji: { fontSize: 24 },
   typeLabel: { fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  colorRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 4 },
+  colorDot: { width: 36, height: 36, borderRadius: 18 },
+  colorDotSelected: { borderWidth: 3, borderColor: '#fff', transform: [{ scale: 1.1 }] },
   saveBtn: { borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 20 },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
 
