@@ -56,6 +56,10 @@ export const translations = {
     country_hint:       'Helps Akili give local advice',
     language:           'Language',
     language_hint:      'App display language',
+    theme_appearance:   'Appearance',
+    theme_light:        'Light',
+    theme_dark:         'Dark',
+    theme_system:       'System',
     sign_out:           'Sign out',
 
     // Auth
@@ -354,6 +358,10 @@ export const translations = {
     country_hint:       'Husaidia Akili kutoa ushauri wa eneo',
     language:           'Lugha',
     language_hint:      'Lugha ya programu',
+    theme_appearance:   'Muonekano',
+    theme_light:        'Mwanga',
+    theme_dark:         'Giza',
+    theme_system:       'Mfumo',
     sign_out:           'Toka',
 
     auth_login:          'Ingia',
@@ -634,6 +642,10 @@ export const translations = {
     country_hint:       'Aide Akili à donner des conseils locaux',
     language:           'Langue',
     language_hint:      "Langue d'affichage",
+    theme_appearance:   'Apparence',
+    theme_light:        'Clair',
+    theme_dark:         'Sombre',
+    theme_system:       'Système',
     sign_out:           'Se déconnecter',
 
     auth_login:          'Se connecter',
@@ -914,6 +926,10 @@ export const translations = {
     country_hint:       'Ayuda a Akili a dar consejos locales',
     language:           'Idioma',
     language_hint:      'Idioma de la aplicación',
+    theme_appearance:   'Apariencia',
+    theme_light:        'Claro',
+    theme_dark:         'Oscuro',
+    theme_system:       'Sistema',
     sign_out:           'Cerrar sesión',
 
     auth_login:          'Iniciar sesión',
@@ -1194,6 +1210,10 @@ export const translations = {
     country_hint:       'Ajuda o Akili a dar conselhos locais',
     language:           'Idioma',
     language_hint:      'Idioma do aplicativo',
+    theme_appearance:   'Aparência',
+    theme_light:        'Claro',
+    theme_dark:         'Escuro',
+    theme_system:       'Sistema',
     sign_out:           'Sair',
 
     auth_login:          'Entrar',
@@ -1474,6 +1494,10 @@ export const translations = {
     country_hint:       'يساعد أكيلي على تقديم نصائح محلية',
     language:           'اللغة',
     language_hint:      'لغة عرض التطبيق',
+    theme_appearance:   'المظهر',
+    theme_light:        'فاتح',
+    theme_dark:         'داكن',
+    theme_system:       'النظام',
     sign_out:           'تسجيل الخروج',
 
     auth_login:          'تسجيل الدخول',

@@ -9,6 +9,7 @@ import 'react-native-reanimated';
 
 import { useColorScheme } from '@/components/useColorScheme';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
+import { ThemeProvider as AppThemeProvider } from '@/contexts/ThemeContext';
 import { LanguageProvider, useLanguage } from '@/contexts/LanguageContext';
 import {
   isAuthCallbackUrl,
@@ -86,13 +87,15 @@ export default function RootLayout() {
 
   return (
     <LanguageProvider>
-      <AuthProvider>
-        <SubscriptionProvider>
-          <TourProvider>
-            <RootLayoutNav />
-          </TourProvider>
-        </SubscriptionProvider>
-      </AuthProvider>
+      <AppThemeProvider>
+        <AuthProvider>
+          <SubscriptionProvider>
+            <TourProvider>
+              <RootLayoutNav />
+            </TourProvider>
+          </SubscriptionProvider>
+        </AuthProvider>
+      </AppThemeProvider>
     </LanguageProvider>
   );
 }

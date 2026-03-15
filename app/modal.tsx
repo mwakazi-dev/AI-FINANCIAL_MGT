@@ -8,6 +8,7 @@ import {
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
+import { useTheme, type ThemePreference } from '@/contexts/ThemeContext';
 import { useLanguage, LANGUAGES, type LangCode } from '@/contexts/LanguageContext';
 import { useSubscription } from '@/contexts/SubscriptionContext';
 import UpgradeModal from '@/components/UpgradeModal';
@@ -98,6 +99,7 @@ export default function ModalScreen() {
   const colors = Colors[colorScheme];
   const { user, profile, refreshProfile, signOut } = useAuth();
   const { t, lang, setLang } = useLanguage();
+  const { theme, setTheme } = useTheme();
   const router = useRouter();
   const { tourEnabled, setTourEnabled, resetTour } = useTour();
 
@@ -189,6 +191,34 @@ export default function ModalScreen() {
               {!isPremium && <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>}
             </View>
           </Pressable>
+        </View>
+
+        {/* Appearance / Theme */}
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
+          {t('theme_appearance')}
+        </Text>
+        <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={styles.themeRow}>
+            {(['light', 'dark', 'system'] as ThemePreference[]).map((opt) => {
+              const sel = theme === opt;
+              return (
+                <Pressable
+                  key={opt}
+                  style={[
+                    styles.themeChip,
+                    { backgroundColor: sel ? colors.tint : colors.background, borderColor: sel ? colors.tint : colors.border },
+                  ]}
+                  onPress={() => setTheme(opt)}>
+                  <Text style={styles.themeEmoji}>
+                    {opt === 'light' ? '☀️' : opt === 'dark' ? '🌙' : '📱'}
+                  </Text>
+                  <Text style={[styles.themeLabel, { color: sel ? '#fff' : colors.text }]}>
+                    {t(`theme_${opt}`)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
 
         {/* Finances section */}
@@ -514,6 +544,14 @@ const styles = StyleSheet.create({
   settingsChevronRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   settingsCurrencyCode: { fontSize: 14, fontWeight: '700' },
   settingsChevron: { fontSize: 22, fontWeight: '300' },
+
+  themeRow: { flexDirection: 'row', gap: 10, padding: 16, flexWrap: 'wrap' },
+  themeChip: {
+    flex: 1, minWidth: 90, borderRadius: 14, borderWidth: 1.5,
+    paddingVertical: 14, paddingHorizontal: 12, alignItems: 'center', gap: 6,
+  },
+  themeEmoji: { fontSize: 24 },
+  themeLabel: { fontSize: 13, fontWeight: '600' },
 
   saveBtn: { marginHorizontal: 20, borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginBottom: 28 },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
