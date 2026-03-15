@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   StyleSheet, ScrollView, Pressable, TextInput,
   ActivityIndicator, Alert, View, Text, Modal, SafeAreaView, Share,
+  KeyboardAvoidingView, Keyboard, Platform,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useColorScheme } from '@/components/useColorScheme';
@@ -65,6 +66,7 @@ export default function BudgetScreen() {
   const voiceSessionRef = useRef(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [shareLink, setShareLink] = useState<string | null>(null);
+  const [addingBill, setAddingBill] = useState(false);
 
   const { t } = useLanguage();
 
@@ -576,6 +578,7 @@ export default function BudgetScreen() {
 
               {/* Add bill modal */}
               <Modal visible={showAddBill} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowAddBill(false)}>
+                <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
                 <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
                   <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
                     <Text style={[styles.pickerTitle, { color: colors.text }]}>{t('bills_add')}</Text>
@@ -583,7 +586,7 @@ export default function BudgetScreen() {
                       <Text style={[styles.pickerDone, { color: colors.tint }]}>{t('done')}</Text>
                     </Pressable>
                   </View>
-                  <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20 }} keyboardShouldPersistTaps="handled">
+                  <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: 100 }} keyboardShouldPersistTaps="always" showsVerticalScrollIndicator={false}>
                     <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>{t('bills_name')}</Text>
                     <TextInput
                       style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card, marginBottom: 16 }]}
@@ -625,32 +628,72 @@ export default function BudgetScreen() {
                         </Pressable>
                       ))}
                     </View>
+                  </ScrollView>
+                  <View style={{ padding: 20, paddingBottom: 34, backgroundColor: colors.background, borderTopWidth: 1, borderTopColor: colors.border }}>
                     <Pressable
-                      style={[styles.primaryBtn, { backgroundColor: colors.tint }]}
+                      style={[styles.primaryBtn, { backgroundColor: colors.tint, opacity: addingBill ? 0.7 : 1 }]}
+                      disabled={addingBill}
                       onPress={async () => {
-                        if (!user?.id || !billFormName.trim() || !billFormAmount.trim() || !billFormDueDate.trim()) return;
-                        const amount = parseFloat(billFormAmount);
-                        if (isNaN(amount) || amount <= 0) return;
-                        const { bill: created, error } = await createBill(user.id, {
-                          name: billFormName.trim(),
-                          amount,
-                          currency,
-                          due_date: billFormDueDate.trim(),
-                          recurrence: billFormRecurrence,
-                        });
-                        if (error) Alert.alert(t('error'), error);
-                        else {
-                          setShowAddBill(false);
-                          setBillFormName('');
-                          setBillFormAmount('');
-                          setBillFormDueDate('');
-                          loadBills();
+                        Keyboard.dismiss();
+                        if (!user?.id) {
+                          Alert.alert(t('error'), 'Please sign in to add a bill.');
+                          return;
+                        }
+                        if (!billFormName.trim()) {
+                          Alert.alert(t('error'), 'Enter a bill name.');
+                          return;
+                        }
+                        if (!billFormAmount.trim()) {
+                          Alert.alert(t('error'), 'Enter an amount.');
+                          return;
+                        }
+                        const rawAmount = billFormAmount.replace(/[,\s]/g, '');
+                        const amount = parseFloat(rawAmount);
+                        if (isNaN(amount) || amount <= 0) {
+                          Alert.alert(t('error'), 'Enter a valid amount (e.g. 30000 or 1,500).');
+                          return;
+                        }
+                        const dueDate = billFormDueDate.trim();
+                        if (!dueDate) {
+                          Alert.alert(t('error'), 'Enter a due date (YYYY-MM-DD).');
+                          return;
+                        }
+                        const dateMatch = /^\d{4}-\d{2}-\d{2}$/.test(dueDate);
+                        if (!dateMatch) {
+                          Alert.alert(t('error'), 'Due date must be YYYY-MM-DD (e.g. 2025-03-20).');
+                          return;
+                        }
+                        setAddingBill(true);
+                        try {
+                          const { error } = await createBill(user.id, {
+                            name: billFormName.trim(),
+                            amount,
+                            currency,
+                            due_date: dueDate,
+                            recurrence: billFormRecurrence,
+                          });
+                          if (error) {
+                            Alert.alert(t('error'), error);
+                          } else {
+                            setShowAddBill(false);
+                            setBillFormName('');
+                            setBillFormAmount('');
+                            setBillFormDueDate('');
+                            setBillFormRecurrence('monthly');
+                            loadBills();
+                          }
+                        } catch (err) {
+                          const msg = err instanceof Error ? err.message : String(err);
+                          Alert.alert(t('error'), msg);
+                        } finally {
+                          setAddingBill(false);
                         }
                       }}>
-                      <Text style={styles.primaryBtnText}>{t('bills_add')}</Text>
+                      <Text style={styles.primaryBtnText}>{addingBill ? 'Adding…' : t('bills_add')}</Text>
                     </Pressable>
-                  </ScrollView>
+                  </View>
                 </SafeAreaView>
+                </KeyboardAvoidingView>
               </Modal>
 
               {/* Account picker modal */}
