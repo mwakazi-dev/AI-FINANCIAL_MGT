@@ -33,7 +33,7 @@ create policy "user_achievements_insert" on public.user_achievements for insert 
 create table if not exists public.family_shares (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,
-  share_token text not null unique default encode(gen_random_bytes(16), 'hex'),
+  share_token text not null unique default md5(random()::text || clock_timestamp()::text),
   expires_at timestamptz not null,
   created_at timestamptz not null default now()
 );
