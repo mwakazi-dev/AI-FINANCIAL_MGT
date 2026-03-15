@@ -144,6 +144,16 @@ export async function completeGoal(userId: string, goalId: string): Promise<{ su
   return { success: !error, error: error?.message ?? null };
 }
 
+/** Return a completed goal to active status */
+export async function reactivateGoal(userId: string, goalId: string): Promise<{ success: boolean; error: string | null }> {
+  const { error } = await (supabase as any).from('goals').update({
+    status: 'active',
+    completed_at: null,
+    updated_at: new Date().toISOString(),
+  }).eq('id', goalId).eq('user_id', userId);
+  return { success: !error, error: error?.message ?? null };
+}
+
 export async function cancelGoal(userId: string, goalId: string): Promise<{ success: boolean; error: string | null }> {
   const { error } = await (supabase as any).from('goals').update({
     status: 'cancelled',

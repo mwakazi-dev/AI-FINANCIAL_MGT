@@ -18,6 +18,7 @@ import {
   createGoal,
   updateGoal,
   completeGoal,
+  reactivateGoal,
   deleteGoal,
   periodValueYearly,
   periodValueQuarterly,
@@ -168,6 +169,11 @@ export default function GoalsScreen() {
     completeGoal(user.id, goal.id).then(({ success }) => success && loadGoals());
   };
 
+  const handleReactivate = (goal: Goal) => {
+    if (!user?.id) return;
+    reactivateGoal(user.id, goal.id).then(({ success }) => success && loadGoals());
+  };
+
   const handleDelete = (goal: Goal) => {
     Alert.alert(
       t('goals_delete_confirm_title'),
@@ -265,6 +271,7 @@ export default function GoalsScreen() {
                     periodLabel={periodLabel(goal.period_type, goal.period_value)}
                     t={t}
                     onComplete={() => {}}
+                    onReactivate={() => handleReactivate(goal)}
                     onDelete={() => handleDelete(goal)}
                     onEdit={() => openEdit(goal)}
                     completed
@@ -366,6 +373,7 @@ function GoalCard({
   periodLabel: periodLabelStr,
   t,
   onComplete,
+  onReactivate,
   onDelete,
   onEdit,
   completed = false,
@@ -375,6 +383,7 @@ function GoalCard({
   periodLabel: string;
   t: (key: string) => string;
   onComplete: () => void;
+  onReactivate?: () => void;
   onDelete: () => void;
   onEdit: () => void;
   completed?: boolean;
@@ -391,7 +400,11 @@ function GoalCard({
             <Text style={[styles.checkEmpty, { color: colors.tint }]}>○</Text>
           </Pressable>
         )}
-        {completed && <View style={[styles.checkDone, { backgroundColor: colors.positive ?? '#22c55e' }]}><Text style={styles.checkDoneText}>✓</Text></View>}
+        {completed && onReactivate && (
+          <Pressable onPress={(e) => { e.stopPropagation(); onReactivate(); }} style={[styles.checkDone, { backgroundColor: colors.positive ?? '#22c55e' }]}>
+            <Text style={styles.checkDoneText}>✓</Text>
+          </Pressable>
+        )}
         <View style={styles.goalBody}>
           <Text style={[styles.goalTitle, { color: colors.text }, completed && styles.goalTitleStrike]} numberOfLines={2}>{goal.title}</Text>
           <View style={styles.goalMeta}>
