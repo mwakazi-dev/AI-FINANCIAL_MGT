@@ -27,6 +27,8 @@ import {
   type GoalPeriodType,
   type GoalCategory,
 } from '@/lib/goals';
+import { createBill, deleteBill, listBills, type BillRecurrence } from '@/lib/bills';
+import { getShareLink } from '@/lib/budgetShare';
 
 export type AkiliAction =
   | 'create_account'
@@ -44,7 +46,11 @@ export type AkiliAction =
   | 'create_goal'
   | 'update_goal'
   | 'complete_goal'
-  | 'delete_goal';
+  | 'delete_goal'
+  | 'add_bill'
+  | 'delete_bill'
+  | 'add_budget_category'
+  | 'share_budget';
 
 export type AkiliParams = {
   create_account?: { name: string; account_type?: string; balance?: number; currency?: string; color?: string };
@@ -84,6 +90,10 @@ export type AkiliParams = {
   update_goal?: { goal_id?: string; goal_title?: string; title?: string; description?: string; target_amount?: number; currency?: string };
   complete_goal?: { goal_id?: string; goal_title?: string };
   delete_goal?: { goal_id?: string; goal_title?: string };
+  add_bill?: { name: string; amount: number; due_date: string; recurrence?: BillRecurrence; currency?: string };
+  delete_bill?: { bill_id?: string; bill_name?: string };
+  add_budget_category?: { budget_name?: string; budget_id?: string; category_name: string; planned_amount: number };
+  share_budget?: { budget_name?: string; budget_id?: string };
 };
 
 export interface AkiliActionResult {
@@ -107,13 +117,14 @@ async function getAccountByIdOrName(userId: string, id?: string, name?: string):
   return null;
 }
 
-async function getBudgetByIdOrName(userId: string, id?: string, name?: string): Promise<{ id: string; name: string } | null> {
+/** RLS returns owned + shared budgets; do not filter by user_id. */
+async function getBudgetByIdOrName(_userId: string, id?: string, name?: string): Promise<{ id: string; name: string } | null> {
   if (id) {
-    const { data } = await (supabase as any).from('budgets').select('id, name').eq('id', id).eq('user_id', userId).single();
+    const { data } = await (supabase as any).from('budgets').select('id, name').eq('id', id).single();
     return data;
   }
   if (name) {
-    const { data } = await (supabase as any).from('budgets').select('id, name').eq('user_id', userId).ilike('name', name).limit(1).maybeSingle();
+    const { data } = await (supabase as any).from('budgets').select('id, name').ilike('name', name).limit(1).maybeSingle();
     return data ?? null;
   }
   return null;
@@ -274,8 +285,7 @@ export async function executeAkiliAction(
         const { error } = await (supabase as any)
           .from('budgets')
           .update({ bank_account_id: accountId })
-          .eq('id', budget.id)
-          .eq('user_id', userId);
+          .eq('id', budget.id);
         if (error) return { success: false, message: '', error: error.message };
         return { success: true, message: accountId ? `Budget "${budget.name}" linked to account.` : `Budget "${budget.name}" unlinked from account.` };
       }
@@ -285,7 +295,7 @@ export async function executeAkiliAction(
         const budget = await getBudgetByIdOrName(userId, p?.budget_id, p?.budget_name);
         if (!budget) return { success: false, message: '', error: 'Budget not found' };
         await (supabase as any).from('budget_categories').delete().eq('budget_id', budget.id);
-        const { error } = await (supabase as any).from('budgets').delete().eq('id', budget.id).eq('user_id', userId);
+        const { error } = await (supabase as any).from('budgets').delete().eq('id', budget.id);
         if (error) return { success: false, message: '', error: error.message };
         return { success: true, message: `Budget "${budget.name}" deleted.` };
       }
@@ -404,6 +414,64 @@ export async function executeAkiliAction(
         const { success, error } = await deleteGoal(userId, goal.id);
         if (!success) return { success: false, message: '', error: error ?? 'Failed' };
         return { success: true, message: `Goal "${goal.title}" deleted.` };
+      }
+
+      case 'add_bill': {
+        const p = params as AkiliParams['add_bill'];
+        if (!p?.name?.trim() || typeof p?.amount !== 'number' || !p?.due_date)
+          return { success: false, message: '', error: 'Bill name, amount, and due_date required' };
+        const currency = (p.currency ?? 'USD').trim() || 'USD';
+        const recurrence = p.recurrence && ['none', 'monthly', 'yearly'].includes(p.recurrence) ? p.recurrence : 'monthly';
+        const { bill, error } = await createBill(userId, {
+          name: p.name.trim(),
+          amount: p.amount,
+          currency,
+          due_date: p.due_date,
+          recurrence,
+        });
+        if (error) return { success: false, message: '', error };
+        return { success: true, message: `Added bill "${bill!.name}" — ${currency} ${p.amount.toLocaleString()} due ${p.due_date} (${recurrence}).` };
+      }
+
+      case 'delete_bill': {
+        const p = params as AkiliParams['delete_bill'];
+        if (p?.bill_id) {
+          const ok = await deleteBill(userId, p.bill_id);
+          return { success: ok, message: ok ? 'Bill removed.' : 'Bill not found.', error: ok ? undefined : 'Delete failed' };
+        }
+        if (p?.bill_name) {
+          const bills = await listBills(userId);
+          const bill = bills.find((b) => b.name.toLowerCase().includes(p.bill_name!.toLowerCase()));
+          if (!bill) return { success: false, message: '', error: 'Bill not found' };
+          const ok = await deleteBill(userId, bill.id);
+          return { success: ok, message: ok ? `Bill "${bill.name}" removed.` : 'Delete failed.', error: ok ? undefined : 'Delete failed' };
+        }
+        return { success: false, message: '', error: 'bill_id or bill_name required' };
+      }
+
+      case 'add_budget_category': {
+        const p = params as AkiliParams['add_budget_category'];
+        if (!p?.category_name?.trim() || typeof p?.planned_amount !== 'number')
+          return { success: false, message: '', error: 'category_name and planned_amount required' };
+        const budget = await getBudgetByIdOrName(userId, p.budget_id, p.budget_name);
+        if (!budget) return { success: false, message: '', error: 'Budget not found' };
+        const { error } = await (supabase as any).from('budget_categories').insert({
+          budget_id: budget.id,
+          name: p.category_name.trim(),
+          planned_amount: p.planned_amount,
+          spent_amount: 0,
+        });
+        if (error) return { success: false, message: '', error: error.message };
+        return { success: true, message: `Added category "${p.category_name.trim()}" (${p.planned_amount.toLocaleString()}) to budget "${budget.name}".` };
+      }
+
+      case 'share_budget': {
+        const p = params as AkiliParams['share_budget'];
+        const budget = await getBudgetByIdOrName(userId, p?.budget_id, p?.budget_name);
+        if (!budget) return { success: false, message: '', error: 'Budget not found' };
+        const result = await getShareLink(budget.id);
+        if (!result) return { success: false, message: '', error: 'Could not get share link' };
+        return { success: true, message: `Share link for "${budget.name}": ${result.link}\n\nShare this link with household members so they can join and view the budget.` };
       }
 
       default:

@@ -15,7 +15,13 @@ import { checkBudgetLimit } from '@/lib/subscription';
 import { BUDGET_TEMPLATES, applyTemplate } from '@/lib/budgetTemplates';
 import { getPreviousBudgetRollover, getSmartCategorySuggestions, type SuggestedCategory } from '@/lib/smartCategories';
 import { listUpcomingBills, createBill, deleteBill, formatBillDueDate, type Bill, type BillRecurrence } from '@/lib/bills';
-import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
+import {
+  checkRecognitionAvailable,
+  useSpeechRecognitionEvent,
+  requestSpeechPermissions,
+  startSpeechRecognition,
+  stopSpeechRecognition,
+} from '@/lib/speechRecognition';
 import { parseVoiceBudgetInput } from '@/lib/voiceBudgetParser';
 import { getShareLink } from '@/lib/budgetShare';
 import UpgradeModal from '@/components/UpgradeModal';
@@ -63,7 +69,7 @@ export default function BudgetScreen() {
   const { t } = useLanguage();
 
   useEffect(() => {
-    ExpoSpeechRecognitionModule.isRecognitionAvailable().then(setVoiceAvailable);
+    checkRecognitionAvailable().then(setVoiceAvailable);
   }, []);
 
   useSpeechRecognitionEvent('start', () => setVoiceRecognizing(true));
@@ -80,29 +86,6 @@ export default function BudgetScreen() {
       setNewCategoryAmount(String(parsed.amount));
     }
   });
-
-  const startVoiceInput = async () => {
-    if (!voiceAvailable) {
-      Alert.alert(t('error'), t('voice_not_available') ?? 'Voice input is not supported on this device.');
-      return;
-    }
-    const { granted } = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
-    if (!granted) {
-      Alert.alert(t('error'), t('voice_permission_denied') ?? 'Microphone permission is required for voice input.');
-      return;
-    }
-    voiceSessionRef.current = true;
-    try {
-      await ExpoSpeechRecognitionModule.start({ lang: 'en-US', interimResults: true, continuous: false });
-    } catch (e) {
-      voiceSessionRef.current = false;
-      Alert.alert(t('error'), (e as Error).message);
-    }
-  };
-
-  const stopVoiceInput = () => {
-    ExpoSpeechRecognitionModule.stop();
-  };
 
   const income = profile?.monthly_income ?? 0;
   const currency = profile?.currency ?? 'USD';
@@ -162,14 +145,14 @@ export default function BudgetScreen() {
       Alert.alert(t('error'), t('voice_not_available') ?? 'Voice input is not available on this device.');
       return;
     }
-    const result = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+    const result = await requestSpeechPermissions();
     if (!result.granted) {
       Alert.alert(t('error'), t('voice_permission_denied') ?? 'Microphone permission is required for voice input.');
       return;
     }
     voiceSessionRef.current = true;
     try {
-      await ExpoSpeechRecognitionModule.start({ lang: 'en-US', interimResults: false, continuous: false });
+      await startSpeechRecognition({ lang: 'en-US', interimResults: false, continuous: false });
     } catch (e) {
       voiceSessionRef.current = false;
       Alert.alert(t('error'), (e as Error).message);
@@ -177,7 +160,7 @@ export default function BudgetScreen() {
   }, [voiceAvailable, t]);
 
   const stopVoiceInput = useCallback(() => {
-    ExpoSpeechRecognitionModule.stop();
+    stopSpeechRecognition();
   }, []);
 
   useFocusEffect(useCallback(() => { loadBudgets(); loadAccounts(); loadBills(); }, [loadBudgets, loadAccounts, loadBills]));

@@ -46,6 +46,15 @@ export type ProfileData = {
   subscription_interval: string | null;
 };
 
+export type BillData = {
+  id: string;
+  name: string;
+  amount: number;
+  currency: string;
+  due_date: string;
+  recurrence: string;
+};
+
 export type GoalData = {
   id: string;
   title: string;
@@ -63,6 +72,7 @@ export type GoalData = {
 export type FinancialData = {
   accounts: BankAccountData[];
   budgets: BudgetData[];
+  bills: BillData[];
   transactions: TransactionData[];
   accountTransactions: AccountTransactionData[];
   profile: ProfileData | null;
@@ -71,6 +81,7 @@ export type FinancialData = {
   dashboardWidgets: { kind: string }[];
   goals: GoalData[];
 };
+
 
 export type FinancialContext = {
   systemPrompt: string;
@@ -86,6 +97,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
     accountTxRes,
     widgetsRes,
     goalsRes,
+    billsRes,
   ] = await Promise.all([
     (supabase as any)
       .from('bank_accounts')
@@ -94,7 +106,6 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
     supabase
       .from('budgets')
       .select('name, total_amount, period, budget_categories(name, planned_amount, spent_amount)')
-      .eq('user_id', userId)
       .order('created_at', { ascending: false })
       .limit(5),
     supabase
@@ -126,6 +137,12 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
       .eq('user_id', userId)
       .order('period_value', { ascending: false })
       .order('created_at', { ascending: false }),
+    (supabase as any)
+      .from('bills')
+      .select('id, name, amount, currency, due_date, recurrence')
+      .eq('user_id', userId)
+      .order('due_date', { ascending: true })
+      .limit(20),
   ]);
 
   const accounts = (accountsRes.data ?? []) as (BankAccountData & { id?: string })[];
@@ -161,6 +178,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
   }[];
   const widgets = (widgetsRes.data ?? []) as { kind: string }[];
   const goals = (goalsRes.data ?? []) as GoalData[];
+  const bills = (billsRes.data ?? []) as BillData[];
 
   const accountIdToName = new Map<string, string>();
   for (const a of accounts) {
@@ -186,6 +204,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
   const data: FinancialData = {
     accounts: accounts.map(({ id, ...a }) => a),
     budgets,
+    bills,
     transactions,
     accountTransactions,
     profile,
@@ -258,7 +277,8 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
 
 === APP STRUCTURE ===
 - Home: dashboard with widgets, quick actions (Budget, Invest, Accounts, Akili).
-- Budget: create and manage budgets with categories; spending is tracked per category.
+- Budget: create and manage budgets with categories; spending is tracked per category. Budgets can be shared with household members via share links (owners can get a link, others join to view the same budget).
+- Bills: recurring expenses with due dates (rent, utilities, etc.); reminders tied to due dates. User can add, list, and delete bills. Upcoming bills appear in the Budget tab.
 - Invest: set risk tolerance and get AI investment advice (free tier: 1 advice/month).
 - Accounts: bank accounts and per-account transactions (deposits, withdrawals, transfers). Balances are updated from these transactions.
 - Goals: yearly, quarterly, monthly, weekly, and daily goals (financial, health, personal, career, learning). User can add, complete, update, or delete goals. You can create and manage goals for them via actions below.
@@ -280,6 +300,9 @@ Risk tolerance: ${profile?.risk_tolerance ?? 'not set'}
 
 === BUDGETS ===
 ${budgetsSection}
+
+=== BILLS (recurring expenses with due dates) ===
+${bills.length > 0 ? bills.map((b) => `  - ${b.name}: ${b.currency} ${Number(b.amount).toLocaleString()} due ${b.due_date} (${b.recurrence})`).join('\n') : '  (none — user can add in Budget tab or ask you to add one)'}
 
 === LEGACY TRANSACTIONS (if any) ===
 ${txSection}
@@ -329,6 +352,10 @@ Valid actions (use account_name or budget_name when you don't have id):
 - update_goal: {"action":"update_goal","params":{"goal_id":"uuid"|"goal_title":"...","title":"...","description":"...","target_amount":1000}}
 - complete_goal: {"action":"complete_goal","params":{"goal_id":"uuid"|"goal_title":"..."}}
 - delete_goal: {"action":"delete_goal","params":{"goal_id":"uuid"|"goal_title":"..."}}
+- add_bill: {"action":"add_bill","params":{"name":"...","amount":100,"due_date":"YYYY-MM-DD","recurrence":"monthly|yearly|none","currency":"USD"}} — e.g. "Add rent bill 1500 due on the 1st"
+- delete_bill: {"action":"delete_bill","params":{"bill_name":"..."}} or bill_id
+- add_budget_category: {"action":"add_budget_category","params":{"budget_name":"...","category_name":"...","planned_amount":500}} — e.g. "Add 500 to Groceries category"
+- share_budget: {"action":"share_budget","params":{"budget_name":"..."}} — returns share link for household members to join
 
 Respect free-tier limits (2 accounts, 1 budget, 30 transactions/month, 1 widget). If at limit, do not output AKILI_ACTION; instead tell the user to upgrade.`;
 
@@ -341,7 +368,7 @@ Respect free-tier limits (2 accounts, 1 budget, 30 transactions/month, 1 widget)
  */
 export function handleLocalQuery(query: string, data: FinancialData): string | null {
   const q = query.toLowerCase().trim();
-  const { accounts, budgets, transactions, accountTransactions, profile, totalBalance, currency, goals } = data;
+  const { accounts, budgets, bills, transactions, accountTransactions, profile, totalBalance, currency, goals } = data;
 
   if (q.length > 60 || q.split(' ').length > 10) return null;
 
@@ -414,6 +441,21 @@ export function handleLocalQuery(query: string, data: FinancialData): string | n
           : 'Premium Monthly'
         : 'Free';
     return `Your plan is **${label}**. ${tier === 'free' ? 'Upgrade in **Settings** for unlimited accounts, budgets, and more.' : ''}`;
+  }
+
+  // Bills / upcoming bills
+  const isBillsQuery =
+    /^(show|list|what are|get)?\s*(my\s*)?(upcoming\s*)?(bills?|expenses?)\??$/.test(q) ||
+    q === 'my bills' ||
+    q === 'upcoming bills';
+  if (isBillsQuery) {
+    if (bills.length === 0) {
+      return `You don't have any bills yet. Go to the **Budget** tab to add upcoming bills, or ask me to add one (e.g. "Add rent bill 1500 due on the 1st").`;
+    }
+    const lines = bills.slice(0, 15).map(
+      (b) => `• ${b.name}: ${b.currency} ${Number(b.amount).toLocaleString()} due ${b.due_date} (${b.recurrence})`
+    );
+    return `Your **bills** (${bills.length} total):\n\n${lines.join('\n')}`;
   }
 
   // Accounts list
