@@ -183,6 +183,31 @@ export default function BudgetScreen() {
     else { loadBudgets(); setShowAccountPicker(false); }
   };
 
+  const deleteBudget = () => {
+    if (!selectedBudget || !user?.id || selectedBudget.user_id !== user.id) return;
+    Alert.alert(
+      t('budget_delete_title') ?? 'Delete budget',
+      (t('budget_delete_confirm') ?? 'Delete "{name}"? Categories and spending data will be removed.').replace('{name}', selectedBudget.name),
+      [
+        { text: t('cancel'), style: 'cancel' },
+        { text: t('delete'), style: 'destructive', onPress: async () => {
+          await (supabase as any).from('budget_categories').delete().eq('budget_id', selectedBudget.id);
+          const { error } = await (supabase as any).from('budgets').delete().eq('id', selectedBudget.id);
+          if (error) Alert.alert(t('error'), error.message);
+          else {
+            setShowEditBudget(false);
+            setSelectedBudgetId((prev) => {
+              const remaining = budgets.filter((b) => b.id !== selectedBudget.id);
+              return prev === selectedBudget.id ? (remaining[0]?.id ?? null) : prev;
+            });
+            loadBudgets();
+            loadBills();
+          }
+        }},
+      ]
+    );
+  };
+
   const requestInsight = async () => {
     const cats = categories.map((c) => ({ name: c.name, planned: c.planned_amount, spent: c.spent_amount }));
     if (!cats.length) {
@@ -773,6 +798,13 @@ export default function BudgetScreen() {
                     <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={updateBudget}>
                       <Text style={styles.primaryBtnText}>{t('budget_save') ?? 'Save'}</Text>
                     </Pressable>
+                    {selectedBudget?.user_id === user?.id && (
+                      <Pressable
+                        style={[styles.primaryBtn, { backgroundColor: colors.negative, marginTop: 12 }]}
+                        onPress={deleteBudget}>
+                        <Text style={styles.primaryBtnText}>{t('budget_delete_btn') ?? 'Delete budget'}</Text>
+                      </Pressable>
+                    )}
                   </ScrollView>
                 </SafeAreaView>
               </Modal>

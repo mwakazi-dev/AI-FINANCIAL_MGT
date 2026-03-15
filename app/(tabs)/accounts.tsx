@@ -443,6 +443,13 @@ export default function AccountsScreen() {
               onPress={save} disabled={saving}>
               {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>{t('save')}</Text>}
             </Pressable>
+            {editingId && (
+              <Pressable
+                style={[styles.saveBtn, { backgroundColor: colors.negative, marginTop: 12 }]}
+                onPress={() => remove(editingId)}>
+                <Text style={styles.saveBtnText}>{t('delete')} account</Text>
+              </Pressable>
+            )}
           </ScrollView>
         </SafeAreaView>
       </Modal>
