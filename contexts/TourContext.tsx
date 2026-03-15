@@ -11,7 +11,9 @@ export type TourStepId =
   | 'welcome'
   | 'home'
   | 'budget'
+  | 'invest'
   | 'accounts'
+  | 'goals'
   | 'reports'
   | 'blogs'
   | 'akili'
@@ -27,7 +29,9 @@ export const TOUR_STEPS: TourStep[] = [
   { id: 'welcome',   titleKey: 'tour_welcome_title',   bodyKey: 'tour_welcome_body' },
   { id: 'home',      titleKey: 'tour_home_title',     bodyKey: 'tour_home_body' },
   { id: 'budget',    titleKey: 'tour_budget_title',   bodyKey: 'tour_budget_body' },
+  { id: 'invest',    titleKey: 'tour_invest_title',   bodyKey: 'tour_invest_body' },
   { id: 'accounts',  titleKey: 'tour_accounts_title', bodyKey: 'tour_accounts_body' },
+  { id: 'goals',     titleKey: 'tour_goals_title',    bodyKey: 'tour_goals_body' },
   { id: 'reports',   titleKey: 'tour_reports_title',  bodyKey: 'tour_reports_body' },
   { id: 'blogs',     titleKey: 'tour_blogs_title',    bodyKey: 'tour_blogs_body' },
   { id: 'akili',     titleKey: 'tour_akili_title',    bodyKey: 'tour_akili_body' },
@@ -59,7 +63,9 @@ export const TOUR_STEP_ROUTES: Record<TourStepId, string> = {
   welcome: '/(tabs)',
   home: '/(tabs)',
   budget: '/(tabs)/budget',
+  invest: '/(tabs)/invest',
   accounts: '/(tabs)/accounts',
+  goals: '/(tabs)/goals',
   reports: '/(tabs)/reports',
   blogs: '/(tabs)/blogs',
   akili: '/(tabs)/chat',
@@ -169,9 +175,18 @@ export function useTourTarget(
   React.useEffect(() => {
     if (!visible || currentStep?.id !== stepId || !ref?.current) return;
     const t = setTimeout(() => {
-      ref.current?.measureInWindow((x, y, width, height) => {
-        setTargetLayout({ x, y, width, height });
-      });
+      try {
+        const node = ref.current;
+        if (node && typeof node.measureInWindow === 'function') {
+          node.measureInWindow((x, y, width, height) => {
+            setTargetLayout({ x, y, width, height });
+          });
+        } else {
+          setTargetLayout(null);
+        }
+      } catch {
+        setTargetLayout(null);
+      }
     }, 350);
     return () => clearTimeout(t);
   }, [visible, currentStep?.id, stepId, setTargetLayout, ref]);
