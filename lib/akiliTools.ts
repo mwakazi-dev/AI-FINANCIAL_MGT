@@ -18,6 +18,7 @@ import {
   updateGoal,
   completeGoal,
   deleteGoal,
+  addGoalProgress,
   getGoalByIdOrTitle,
   periodValueYearly,
   periodValueQuarterly,
@@ -46,6 +47,7 @@ export type AkiliAction =
   | 'update_profile'
   | 'create_goal'
   | 'update_goal'
+  | 'add_goal_progress'
   | 'complete_goal'
   | 'delete_goal'
   | 'add_bill'
@@ -89,8 +91,28 @@ export type AkiliParams = {
     category?: GoalCategory;
     target_amount?: number;
     currency?: string;
+    due_date?: string;
+    account_name?: string;
+    budget_name?: string;
+    monthly_savings_target?: number;
+    reminder_enabled?: boolean;
+    reminder_days_before?: number;
   };
-  update_goal?: { goal_id?: string; goal_title?: string; title?: string; description?: string; target_amount?: number; currency?: string };
+  update_goal?: {
+    goal_id?: string;
+    goal_title?: string;
+    title?: string;
+    description?: string;
+    target_amount?: number;
+    currency?: string;
+    due_date?: string;
+    account_name?: string;
+    budget_name?: string;
+    monthly_savings_target?: number;
+    reminder_enabled?: boolean;
+    reminder_days_before?: number;
+  };
+  add_goal_progress?: { goal_id?: string; goal_title?: string; amount: number };
   complete_goal?: { goal_id?: string; goal_title?: string };
   delete_goal?: { goal_id?: string; goal_title?: string };
   add_bill?: { name: string; amount: number; due_date: string; recurrence?: BillRecurrence; currency?: string };
@@ -375,6 +397,16 @@ export async function executeAkiliAction(
           else periodValue = periodValueDaily();
         }
         const category = p.category && ['financial', 'health', 'personal', 'career', 'learning', 'other'].includes(p.category) ? p.category : null;
+        let bankAccountId: string | null = null;
+        if (p.account_name?.trim()) {
+          const acc = await getAccountByIdOrName(userId, undefined, p.account_name.trim());
+          bankAccountId = acc?.id ?? null;
+        }
+        let budgetId: string | null = null;
+        if (p.budget_name?.trim()) {
+          const bud = await getBudgetByIdOrName(userId, undefined, p.budget_name.trim());
+          budgetId = bud?.id ?? null;
+        }
         const { goal, error } = await createGoal(userId, {
           title: p.title.trim(),
           description: p.description?.trim() || null,
@@ -383,6 +415,12 @@ export async function executeAkiliAction(
           category: category as GoalCategory | null,
           target_amount: typeof p.target_amount === 'number' ? p.target_amount : null,
           currency: p.currency?.trim() || null,
+          due_date: p.due_date?.trim() || null,
+          bank_account_id: bankAccountId,
+          budget_id: budgetId,
+          monthly_savings_target: typeof p.monthly_savings_target === 'number' ? p.monthly_savings_target : null,
+          reminder_enabled: !!p.reminder_enabled,
+          reminder_days_before: typeof p.reminder_days_before === 'number' ? p.reminder_days_before : 1,
         });
         if (error) return { success: false, message: '', error };
         return { success: true, message: `Goal "${goal!.title}" added for ${periodType} ${periodValue}.` };
@@ -392,15 +430,38 @@ export async function executeAkiliAction(
         const p = params as AkiliParams['update_goal'];
         const goal = await getGoalByIdOrTitle(userId, p?.goal_id, p?.goal_title);
         if (!goal) return { success: false, message: '', error: 'Goal not found' };
-        const updates: Partial<{ title: string; description: string | null; target_amount: number | null; currency: string | null }> = {};
+        const updates: Record<string, unknown> = {};
         if (p?.title?.trim()) updates.title = p.title.trim();
         if (p?.description !== undefined) updates.description = p.description?.trim() || null;
         if (typeof p?.target_amount === 'number') updates.target_amount = p.target_amount;
         if (p?.currency !== undefined) updates.currency = p.currency?.trim() || null;
+        if (p?.due_date !== undefined) updates.due_date = p.due_date?.trim() || null;
+        if (p?.monthly_savings_target !== undefined) updates.monthly_savings_target = p.monthly_savings_target;
+        if (p?.reminder_enabled !== undefined) updates.reminder_enabled = p.reminder_enabled;
+        if (typeof p?.reminder_days_before === 'number') updates.reminder_days_before = p.reminder_days_before;
+        if (p?.account_name !== undefined) {
+          const acc = await getAccountByIdOrName(userId, undefined, p.account_name.trim());
+          updates.bank_account_id = acc?.id ?? null;
+        }
+        if (p?.budget_name !== undefined) {
+          const bud = await getBudgetByIdOrName(userId, undefined, p.budget_name.trim());
+          updates.budget_id = bud?.id ?? null;
+        }
         if (Object.keys(updates).length === 0) return { success: false, message: '', error: 'Nothing to update' };
-        const { error } = await updateGoal(userId, goal.id, updates);
+        const { error } = await updateGoal(userId, goal.id, updates as any);
         if (error) return { success: false, message: '', error };
         return { success: true, message: `Goal "${goal.title}" updated.` };
+      }
+
+      case 'add_goal_progress': {
+        const p = params as AkiliParams['add_goal_progress'];
+        const goal = await getGoalByIdOrTitle(userId, p?.goal_id, p?.goal_title);
+        if (!goal) return { success: false, message: '', error: 'Goal not found' };
+        const amount = typeof p?.amount === 'number' ? p.amount : parseFloat(String(p?.amount ?? ''));
+        if (!amount || amount <= 0) return { success: false, message: '', error: 'Amount must be a positive number' };
+        const { success, error } = await addGoalProgress(userId, goal.id, amount);
+        if (!success) return { success: false, message: '', error: error ?? 'Failed' };
+        return { success: true, message: `Added ${goal.currency ?? 'USD'} ${amount.toLocaleString()} to "${goal.title}". 🎯` };
       }
 
       case 'complete_goal': {

@@ -277,6 +277,13 @@ export interface Database {
           currency: string | null;
           status: 'active' | 'completed' | 'cancelled';
           completed_at: string | null;
+          current_amount: number;
+          bank_account_id: string | null;
+          budget_id: string | null;
+          monthly_savings_target: number | null;
+          reminder_enabled: boolean;
+          reminder_days_before: number;
+          last_celebrated_milestone: number;
           created_at: string;
           updated_at: string;
         };
@@ -293,6 +300,13 @@ export interface Database {
           currency?: string | null;
           status?: 'active' | 'completed' | 'cancelled';
           completed_at?: string | null;
+          current_amount?: number;
+          bank_account_id?: string | null;
+          budget_id?: string | null;
+          monthly_savings_target?: number | null;
+          reminder_enabled?: boolean;
+          reminder_days_before?: number;
+          last_celebrated_milestone?: number;
           created_at?: string;
           updated_at?: string;
         };

@@ -99,6 +99,11 @@ export interface CreateGoalInput {
   category?: GoalCategory | null;
   target_amount?: number | null;
   currency?: string | null;
+  bank_account_id?: string | null;
+  budget_id?: string | null;
+  monthly_savings_target?: number | null;
+  reminder_enabled?: boolean;
+  reminder_days_before?: number;
 }
 
 export async function createGoal(userId: string, input: CreateGoalInput): Promise<{ goal: Goal | null; error: string | null }> {
@@ -112,16 +117,31 @@ export async function createGoal(userId: string, input: CreateGoalInput): Promis
     category: input.category || null,
     target_amount: input.target_amount ?? null,
     currency: input.currency || null,
+    bank_account_id: input.bank_account_id ?? null,
+    budget_id: input.budget_id ?? null,
+    monthly_savings_target: input.monthly_savings_target ?? null,
+    reminder_enabled: input.reminder_enabled ?? false,
+    reminder_days_before: input.reminder_days_before ?? 1,
     status: 'active',
   }).select().single();
   if (error) return { goal: null, error: error.message };
   return { goal: data as Goal, error: null };
 }
 
+export type GoalUpdateInput = Partial<Pick<Goal, 'title' | 'description' | 'due_date' | 'category' | 'target_amount' | 'currency'>> & {
+  current_amount?: number;
+  bank_account_id?: string | null;
+  budget_id?: string | null;
+  monthly_savings_target?: number | null;
+  reminder_enabled?: boolean;
+  reminder_days_before?: number;
+  last_celebrated_milestone?: number;
+};
+
 export async function updateGoal(
   userId: string,
   goalId: string,
-  updates: Partial<Pick<Goal, 'title' | 'description' | 'due_date' | 'category' | 'target_amount' | 'currency'>>
+  updates: GoalUpdateInput
 ): Promise<{ goal: Goal | null; error: string | null }> {
   const payload: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (updates.title !== undefined) payload.title = updates.title.trim();
@@ -130,9 +150,90 @@ export async function updateGoal(
   if (updates.category !== undefined) payload.category = updates.category || null;
   if (updates.target_amount !== undefined) payload.target_amount = updates.target_amount;
   if (updates.currency !== undefined) payload.currency = updates.currency || null;
+  if (updates.current_amount !== undefined) payload.current_amount = updates.current_amount;
+  if (updates.bank_account_id !== undefined) payload.bank_account_id = updates.bank_account_id ?? null;
+  if (updates.budget_id !== undefined) payload.budget_id = updates.budget_id ?? null;
+  if (updates.monthly_savings_target !== undefined) payload.monthly_savings_target = updates.monthly_savings_target ?? null;
+  if (updates.reminder_enabled !== undefined) payload.reminder_enabled = updates.reminder_enabled;
+  if (updates.reminder_days_before !== undefined) payload.reminder_days_before = updates.reminder_days_before;
+  if (updates.last_celebrated_milestone !== undefined) payload.last_celebrated_milestone = updates.last_celebrated_milestone;
   const { data, error } = await (supabase as any).from('goals').update(payload).eq('id', goalId).eq('user_id', userId).select().single();
   if (error) return { goal: null, error: error.message };
   return { goal: data as Goal, error: null };
+}
+
+export type GoalWithExtras = Goal & {
+  current_amount?: number;
+  bank_account_id?: string | null;
+  budget_id?: string | null;
+  monthly_savings_target?: number | null;
+  reminder_enabled?: boolean;
+  reminder_days_before?: number;
+  last_celebrated_milestone?: number;
+};
+
+/** Progress % (0–100) for goals with target_amount */
+export function goalProgressPct(goal: GoalWithExtras): number | null {
+  const target = goal.target_amount;
+  const current = (goal as GoalWithExtras).current_amount ?? 0;
+  if (target == null || target <= 0) return null;
+  return Math.min(100, Math.round((current / target) * 100));
+}
+
+/** Days until due_date (negative = overdue) */
+export function daysUntilDue(dueDate: string | null): number | null {
+  if (!dueDate) return null;
+  const due = new Date(dueDate);
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  due.setHours(0, 0, 0, 0);
+  return Math.ceil((due.getTime() - now.getTime()) / (24 * 60 * 60 * 1000));
+}
+
+/** Months to reach target at monthly_savings_target (if both set) */
+export function monthsToGoal(goal: GoalWithExtras): number | null {
+  const target = goal.target_amount;
+  const current = (goal as GoalWithExtras).current_amount ?? 0;
+  const monthly = (goal as GoalWithExtras).monthly_savings_target;
+  if (target == null || monthly == null || monthly <= 0) return null;
+  const remaining = target - current;
+  if (remaining <= 0) return 0;
+  return Math.ceil(remaining / monthly);
+}
+
+/** Next milestone % not yet celebrated (25, 50, 75, 100) */
+export function getNextMilestone(goal: GoalWithExtras): number | null {
+  const last = (goal as GoalWithExtras).last_celebrated_milestone ?? 0;
+  const pct = goalProgressPct(goal);
+  if (pct == null) return null;
+  const milestones = [25, 50, 75, 100];
+  const next = milestones.find((m) => m > last && pct >= m);
+  return next ?? null;
+}
+
+/** Add savings to goal progress */
+export async function addGoalProgress(
+  userId: string,
+  goalId: string,
+  amount: number
+): Promise<{ success: boolean; error: string | null }> {
+  const { data: goal } = await (supabase as any).from('goals').select('current_amount').eq('id', goalId).eq('user_id', userId).single();
+  if (!goal) return { success: false, error: 'Goal not found' };
+  const current = Number((goal as { current_amount: number }).current_amount ?? 0);
+  return updateGoal(userId, goalId, { current_amount: current + amount }).then((r) =>
+    r.error ? { success: false, error: r.error } : { success: true, error: null }
+  );
+}
+
+/** Mark milestone as celebrated */
+export async function celebrateMilestone(
+  userId: string,
+  goalId: string,
+  milestonePct: number
+): Promise<{ success: boolean; error: string | null }> {
+  return updateGoal(userId, goalId, { last_celebrated_milestone: milestonePct }).then((r) =>
+    r.error ? { success: false, error: r.error } : { success: true, error: null }
+  );
 }
 
 export async function completeGoal(userId: string, goalId: string): Promise<{ success: boolean; error: string | null }> {

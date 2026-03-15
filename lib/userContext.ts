@@ -67,6 +67,12 @@ export type GoalData = {
   currency: string | null;
   status: 'active' | 'completed' | 'cancelled';
   completed_at: string | null;
+  current_amount?: number;
+  bank_account_id?: string | null;
+  budget_id?: string | null;
+  monthly_savings_target?: number | null;
+  reminder_enabled?: boolean;
+  reminder_days_before?: number;
 };
 
 export type HoldingData = {
@@ -143,7 +149,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
       .order('order_index', { ascending: true }),
     (supabase as any)
       .from('goals')
-      .select('id, title, description, period_type, period_value, due_date, category, target_amount, currency, status, completed_at')
+      .select('id, title, description, period_type, period_value, due_date, category, target_amount, currency, status, completed_at, current_amount, bank_account_id, budget_id, monthly_savings_target, reminder_enabled, reminder_days_before')
       .eq('user_id', userId)
       .order('period_value', { ascending: false })
       .order('created_at', { ascending: false }),
@@ -305,7 +311,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
 - Bills: recurring expenses with due dates (rent, utilities, etc.); reminders tied to due dates. User can add, list, and delete bills. Upcoming bills appear in the Budget tab.
 - Invest: portfolio tracker (holdings: symbol, quantity, avg cost, asset type), what-if scenarios (monthly contribution, years, expected return), growth chart, asset mix by age/risk, risk-adjusted returns, live prices. User can add/remove holdings in the Invest tab or ask you. AI advice (free tier: 1 advice/month).
 - Accounts: bank accounts and per-account transactions (deposits, withdrawals, transfers). Balances are updated from these transactions.
-- Goals: yearly, quarterly, monthly, weekly, and daily goals (financial, health, personal, career, learning). User can add, complete, update, or delete goals. You can create and manage goals for them via actions below.
+- Goals: yearly, quarterly, monthly, weekly, and daily goals (financial, health, personal, career, learning). Goals support progress tracking (current_amount vs target_amount), linking to bank accounts/budgets, monthly savings targets (e.g. "Save 10,000/month"), due dates, and optional reminders. Milestones at 25%, 50%, 75%, 100%. User can add, complete, update, delete goals, or add savings to a goal. You can do all of this via actions below.
 - Akili: this chat. User can ask for balance, budgets, transactions, goals, advice, or say "Add a widget showing X" to add a dashboard widget.
 - Settings (profile icon): monthly income, currency, country, language, subscription (Free / Premium Monthly / Premium Yearly). Premium = unlimited accounts, budgets, transactions, AI messages, widgets, and invest advice.
 
@@ -338,7 +344,15 @@ ${accountTxSection}
 ${widgetsSection}
 
 === GOALS (yearly / quarterly / weekly — life & financial) ===
-${goals.length > 0 ? goals.map((g) => `  - [${g.status}] ${g.title} (${g.period_type} ${g.period_value})${g.target_amount != null ? ` — ${g.currency ?? currency} ${Number(g.target_amount).toLocaleString()}` : ''}${g.description ? ` — ${g.description}` : ''}`).join('\n') : '  (none — user can add in Goals tab or ask you to create one)'}
+${goals.length > 0 ? goals.map((g) => {
+  const cur = g.current_amount ?? 0;
+  const tgt = g.target_amount;
+  const pct = tgt != null && tgt > 0 ? Math.min(100, Math.round((cur / tgt) * 100)) : null;
+  const progressStr = pct != null ? ` — saved ${currency} ${Number(cur).toLocaleString()} of ${currency} ${Number(tgt).toLocaleString()} (${pct}%)` : '';
+  const savingsStr = g.monthly_savings_target != null && g.monthly_savings_target > 0 ? ` — ${currency} ${Number(g.monthly_savings_target).toLocaleString()}/mo` : '';
+  const dueStr = g.due_date ? ` — due ${g.due_date}` : '';
+  return `  - [${g.status}] ${g.title} (${g.period_type} ${g.period_value})${g.target_amount != null ? ` — ${g.currency ?? currency} ${Number(g.target_amount).toLocaleString()}` : ''}${progressStr}${savingsStr}${dueStr}${g.description ? ` — ${g.description}` : ''}`;
+}).join('\n') : '  (none — user can add in Goals tab or ask you to create one)'}
 
 === PORTFOLIO HOLDINGS (Invest tab — stocks, ETFs, mutual funds) ===
 ${holdings.length > 0 ? holdings.map((h) => `  - ${h.symbol}: ${h.quantity} shares @ ${currency} ${h.avg_cost.toLocaleString()} avg (${h.asset_type}), cost basis ${currency} ${h.cost_basis.toLocaleString()}`).join('\n') : '  (none — user can add in Invest tab or ask you: "Add 10 AAPL at 150" or "Add 5 MSFT @ 400" to add holdings)'}
@@ -375,8 +389,9 @@ Valid actions (use account_name or budget_name when you don't have id):
 - add_widget: {"action":"add_widget","params":{"kind":"spending_by_category|budget_progress|income_vs_expense|recent_transactions"}}
 - delete_widget: {"action":"delete_widget","params":{"kind":"..."}}
 - update_profile: {"action":"update_profile","params":{"monthly_income":5000,"currency":"KES","risk_tolerance":"moderate","country":"KE"}} — for income changes, ALWAYS include monthly_income as number in params
-- create_goal: {"action":"create_goal","params":{"title":"...","description":"...","period_type":"yearly|quarterly|monthly|weekly|daily","period_value":"2025|2025-Q2|2025-03|2025-W22|2025-03-09","category":"financial|health|personal|career|learning|other","target_amount":1000,"currency":"USD"}}
-- update_goal: {"action":"update_goal","params":{"goal_id":"uuid"|"goal_title":"...","title":"...","description":"...","target_amount":1000}}
+- create_goal: {"action":"create_goal","params":{"title":"...","description":"...","period_type":"yearly|quarterly|monthly|weekly|daily","period_value":"2025|2025-Q2|2025-03|2025-W22|2025-03-09","category":"financial|health|personal|career|learning|other","target_amount":1000,"currency":"USD","due_date":"YYYY-MM-DD","account_name":"...","budget_name":"...","monthly_savings_target":10000,"reminder_enabled":true,"reminder_days_before":3}} — optional: due_date, account_name, budget_name, monthly_savings_target, reminder_enabled, reminder_days_before
+- update_goal: {"action":"update_goal","params":{"goal_id":"uuid"|"goal_title":"...","title":"...","description":"...","target_amount":1000,"due_date":"YYYY-MM-DD","account_name":"...","budget_name":"...","monthly_savings_target":10000,"reminder_enabled":true,"reminder_days_before":3}}
+- add_goal_progress: {"action":"add_goal_progress","params":{"goal_id":"uuid"|"goal_title":"...","amount":5000}} — e.g. "Add 5000 to my car fund goal"
 - complete_goal: {"action":"complete_goal","params":{"goal_id":"uuid"|"goal_title":"..."}}
 - delete_goal: {"action":"delete_goal","params":{"goal_id":"uuid"|"goal_title":"..."}}
 - add_bill: {"action":"add_bill","params":{"name":"...","amount":100,"due_date":"YYYY-MM-DD","recurrence":"monthly|yearly|none","currency":"USD"}} — e.g. "Add rent bill 1500 due on the 1st"
@@ -418,7 +433,10 @@ export function handleLocalQuery(query: string, data: FinancialData): string | n
     const active = goals.filter((g) => g.status === 'active');
     const completed = goals.filter((g) => g.status === 'completed');
     const lines = active.slice(0, 10).map((g) => {
-      const amt = g.target_amount != null ? ` — ${g.currency ?? currency} ${Number(g.target_amount).toLocaleString()}` : '';
+      const cur = g.current_amount ?? 0;
+      const tgt = g.target_amount;
+      const pct = tgt != null && tgt > 0 ? Math.min(100, Math.round((cur / tgt) * 100)) : null;
+      const amt = tgt != null ? ` — ${g.currency ?? currency} ${Number(cur).toLocaleString()} of ${Number(tgt).toLocaleString()}${pct != null ? ` (${pct}%)` : ''}` : '';
       return `• ${g.title} (${g.period_type} ${g.period_value})${amt}`;
     });
     let msg = `Your **active** goals:\n\n${lines.join('\n')}`;
