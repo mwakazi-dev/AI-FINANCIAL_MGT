@@ -8,11 +8,9 @@ Subscribe and Restore use **Paystack** (works in Kenya, Nigeria, Ghana, South Af
 2. In **Paystack Dashboard → Settings → API Keys**, copy your **Secret Key** (starts with `sk_`). Use Test key for development.
 3. Create a **subscription plan**:
    - Go to **Plans** (or use the [Create Plan API](https://paystack.com/docs/api/plan#create)).
-   - Create a plan, e.g. "Premium Monthly":
-     - **Name:** Premium Monthly
-     - **Interval:** monthly
-     - **Amount:** in smallest currency unit (e.g. KES: 59900 = 599 KES; NGN: 50000 = 500 NGN)
-     - **Currency:** KES (or NGN, etc.)
+   - Create two plans:
+     - **Premium Monthly:** Name: "Premium Monthly", Interval: monthly, Amount: in smallest currency unit (e.g. USD: 1500 = $15; KES: 150000 = 1500 KES), Currency: USD (or KES, NGN, etc.)
+     - **Premium Yearly:** Name: "Premium Yearly", Interval: yearly, Amount: in smallest currency unit (e.g. USD: 9900 = $99; KES: 990000 = 9900 KES), Currency: USD (or KES, NGN, etc.)
    - Copy the **Plan code** (e.g. `PLN_xxxxxxxxxx`).
 
 ## 2. Supabase Edge Function secrets
@@ -86,7 +84,7 @@ Or apply `supabase/migrations/010_paystack_subscription.sql` manually.
 ## Currency (Kenya)
 
 - Use **KES** when creating your plan in Paystack.
-- Amount is in **cents** (100 KES = 10000). So 599 KES = **59900** in the plan amount.
+- Amount is in **smallest unit** (USD: cents, so $15 = 1500; KES: 1 KES = 1 unit, so 1500 KES = **150000**).
 
 ## Optional: Stripe
 

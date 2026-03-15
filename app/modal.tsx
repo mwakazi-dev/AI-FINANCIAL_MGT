@@ -601,6 +601,18 @@ export default function ModalScreen() {
           {t('account_section')}
         </Text>
         <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Pressable style={[styles.settingsRow, { borderBottomColor: colors.border }]} onPress={() => setShowPasswordModal(true)}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>🔐</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('settings_password_change')}</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>Update your password</Text>
+              </View>
+            </View>
+            <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
+          </Pressable>
           <Pressable style={styles.settingsRow} onPress={() => { router.back(); signOut(); }}>
             <View style={styles.settingsRowLeft}>
               <View style={[styles.settingsIcon, { backgroundColor: colors.negativeMuted }]}>

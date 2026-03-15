@@ -31,6 +31,9 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
     t('premium_benefit_3'),
     t('premium_benefit_4'),
     t('premium_benefit_5'),
+    t('premium_benefit_6'),
+    t('premium_benefit_7'),
+    t('premium_benefit_8'),
   ];
 
   const redirectUrl = Linking.createURL('payment-complete');
@@ -154,7 +157,7 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
                   </View>
                   <Text style={[styles.planLabel, { color: colors.text }]}>Yearly</Text>
                   <View style={[styles.saveBadge, { backgroundColor: colors.tint }]}>
-                    <Text style={styles.saveBadgeText}>Save 30%</Text>
+                    <Text style={styles.saveBadgeText}>Save 45%</Text>
                   </View>
                 </View>
                 <Text style={[styles.planPrice, { color: colors.text }]}>{t('premium_price_year')}</Text>
