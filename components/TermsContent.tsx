@@ -6,7 +6,7 @@ import Colors from '@/constants/Colors';
 const TERMS_SECTIONS = [
   {
     title: '1. Acceptance',
-    body: 'By creating an account or using FinanceAI ("the App"), you agree to these Terms and Conditions. If you do not agree, do not use the App.',
+    body: 'By creating an account or using Valmo ("the App"), you agree to these Terms and Conditions. If you do not agree, do not use the App.',
   },
   {
     title: '2. Use of the Service',

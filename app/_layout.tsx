@@ -5,7 +5,7 @@ import { Stack, useRouter, type ErrorBoundaryProps } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useState } from 'react';
 import { View, Text, ScrollView, Pressable, StyleSheet, LogBox } from 'react-native';
 
 // Suppress "Camera not available on simulator" - we handle it gracefully in receipt capture
@@ -25,6 +25,7 @@ import { SubscriptionProvider, useSubscription } from '@/contexts/SubscriptionCo
 import { TourProvider, useTour } from '@/contexts/TourContext';
 import AuthScreen from '@/components/AuthScreen';
 import TourOverlay from '@/components/TourOverlay';
+import AnimatedSplash from '@/components/AnimatedSplash';
 
 /** Shown when the app crashes so you can screenshot the error (no USB/adb needed). */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
@@ -86,6 +87,12 @@ export default function RootLayout() {
     if (error) console.warn('Font load error:', error);
   }, [error]);
 
+  useEffect(() => {
+    if (loaded || error) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [loaded, error]);
+
   if (!loaded && !error) {
     return null;
   }
@@ -115,11 +122,14 @@ function RootLayoutNav() {
   const { refreshSubscription } = useSubscription();
   const { completed, tourEnabled, startTour } = useTour();
 
-  // Hide native splash once auth state is ready (session loaded or confirmed no session)
+  const [showSplash, setShowSplash] = useState(true);
+  const [splashReady, setSplashReady] = useState(false);
+
+  // When auth is ready, wait 1.2s then signal splash to exit
   useEffect(() => {
-    if (!loading) {
-      SplashScreen.hideAsync().catch(() => {});
-    }
+    if (loading) return;
+    const t = setTimeout(() => setSplashReady(true), 1200);
+    return () => clearTimeout(t);
   }, [loading]);
 
   const handleAuthCallback = useCallback(
@@ -177,6 +187,15 @@ function RootLayoutNav() {
       return () => clearTimeout(t);
     }
   }, [loading, session, completed, tourEnabled, startTour]);
+
+  if (showSplash) {
+    return (
+      <AnimatedSplash
+        ready={splashReady}
+        onComplete={() => setShowSplash(false)}
+      />
+    );
+  }
 
   if (!loading && (!session || pendingPasswordReset)) {
     return (

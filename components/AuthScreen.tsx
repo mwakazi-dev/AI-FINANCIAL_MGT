@@ -181,9 +181,9 @@ export default function AuthScreen() {
           showsVerticalScrollIndicator={false}>
           <View style={styles.brand}>
             <View style={[styles.brandIcon, { backgroundColor: colors.tint }]}>
-              <Text style={styles.brandIconText}>₣</Text>
+              <Text style={styles.brandIconText}>V</Text>
             </View>
-            <Text style={[styles.brandName, { color: colors.text }]}>FinanceAI</Text>
+            <Text style={[styles.brandName, { color: colors.text }]}>Valmo</Text>
             <Text style={[styles.brandTagline, { color: colors.textSecondary }]}>{t('auth_set_password_tagline')}</Text>
           </View>
           <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -225,9 +225,9 @@ export default function AuthScreen() {
           showsVerticalScrollIndicator={false}>
           <View style={styles.brand}>
             <View style={[styles.brandIcon, { backgroundColor: colors.tint }]}>
-              <Text style={styles.brandIconText}>₣</Text>
+              <Text style={styles.brandIconText}>V</Text>
             </View>
-            <Text style={[styles.brandName, { color: colors.text }]}>FinanceAI</Text>
+            <Text style={[styles.brandName, { color: colors.text }]}>Valmo</Text>
             <Text style={[styles.brandTagline, { color: colors.textSecondary }]}>{t('auth_verify_title')}</Text>
           </View>
           <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -273,9 +273,9 @@ export default function AuthScreen() {
           showsVerticalScrollIndicator={false}>
           <View style={styles.brand}>
             <View style={[styles.brandIcon, { backgroundColor: colors.tint }]}>
-              <Text style={styles.brandIconText}>₣</Text>
+              <Text style={styles.brandIconText}>V</Text>
             </View>
-            <Text style={[styles.brandName, { color: colors.text }]}>FinanceAI</Text>
+            <Text style={[styles.brandName, { color: colors.text }]}>Valmo</Text>
             <Text style={[styles.brandTagline, { color: colors.textSecondary }]}>{t('auth_set_password_tagline')}</Text>
           </View>
           <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -345,9 +345,9 @@ export default function AuthScreen() {
         {/* Brand header */}
         <View style={styles.brand}>
           <View style={[styles.brandIcon, { backgroundColor: colors.tint }]}>
-            <Text style={styles.brandIconText}>₣</Text>
+            <Text style={styles.brandIconText}>V</Text>
           </View>
-          <Text style={[styles.brandName, { color: colors.text }]}>FinanceAI</Text>
+          <Text style={[styles.brandName, { color: colors.text }]}>Valmo</Text>
           <Text style={[styles.brandTagline, { color: colors.textSecondary }]}>
             Your AI-powered money manager
           </Text>
