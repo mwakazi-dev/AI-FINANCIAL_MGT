@@ -117,6 +117,13 @@ export const translations = {
     home_market:             'Market',
     home_dashboard_empty:    'Ask Akili to create your dashboard',
     home_dashboard_hint:     'e.g. "Add spending widget"',
+    home_health_score:       'Financial health',
+    home_health_excellent:   'Excellent! Keep it up.',
+    home_health_good:        'Good shape. Small tweaks can help.',
+    home_health_fair:        'Room to improve. Check your budget.',
+    home_health_needs_attention: 'Needs attention. Add a budget and track spending.',
+    home_streak:             'Months within budget',
+    home_action_record_expense: 'Record expense',
 
     // Budget
     budget_title:        'Budgets',

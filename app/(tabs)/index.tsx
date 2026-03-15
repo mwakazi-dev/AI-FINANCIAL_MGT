@@ -1,12 +1,13 @@
 import { useRouter, useFocusEffect } from 'expo-router';
 import React, { useCallback, useRef, useState } from 'react';
-import { StyleSheet, ScrollView, Pressable, View, Text } from 'react-native';
+import { StyleSheet, ScrollView, Pressable, View, Text, ActivityIndicator } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useTourTarget } from '@/contexts/TourContext';
 import { listWidgets, deleteWidget } from '@/lib/dashboard';
+import { getHomeInsights, type HomeInsightsData } from '@/lib/homeInsights';
 import { useSubscription } from '@/contexts/SubscriptionContext';
 import { supabase } from '@/lib/supabase';
 import type { DashboardWidget, BankAccount } from '@/types/database';
@@ -21,13 +22,15 @@ export default function HomeScreen() {
   const router = useRouter();
 
   const ACTIONS = [
-    { labelKey: 'home_action_budget'   as const, route: '/(tabs)/budget',   emoji: '📊' },
-    { labelKey: 'home_action_invest'   as const, route: '/(tabs)/invest',   emoji: '📈' },
+    { labelKey: 'home_action_budget' as const, route: '/(tabs)/budget', emoji: '📊' },
+    { labelKey: 'home_action_invest' as const, route: '/(tabs)/invest', emoji: '📈' },
     { labelKey: 'home_action_accounts' as const, route: '/(tabs)/accounts', emoji: '🏦' },
-    { labelKey: 'home_action_chat'     as const, route: '/(tabs)/chat',     emoji: '✨' },
+    { labelKey: 'home_action_chat' as const, route: '/(tabs)/chat', emoji: '✨' },
+    { labelKey: 'home_action_record_expense' as const, route: '/(tabs)/accounts', emoji: '💸', params: '?open=record' },
   ];
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
+  const [insights, setInsights] = useState<HomeInsightsData | null>(null);
   const { isPremium, interval } = useSubscription();
 
   const loadWidgets = useCallback(async () => {
@@ -42,10 +45,22 @@ export default function HomeScreen() {
     setAccounts((data ?? []) as BankAccount[]);
   }, [user?.id]);
 
+  const loadHomeInsights = useCallback(async () => {
+    if (!user?.id) return;
+    const cur = profile?.currency ?? 'USD';
+    try {
+      const data = await getHomeInsights(user.id, cur);
+      setInsights(data);
+    } catch {
+      setInsights(null);
+    }
+  }, [user?.id, profile?.currency]);
+
   useFocusEffect(useCallback(() => {
     loadWidgets();
     loadAccounts();
-  }, [loadWidgets, loadAccounts]));
+    loadHomeInsights();
+  }, [loadWidgets, loadAccounts, loadHomeInsights]));
 
   const handleRemoveWidget = useCallback(async (id: string) => {
     await deleteWidget(id);
@@ -122,6 +137,42 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
+      {/* ── Financial health score ── */}
+      {insights && (
+        <View style={[styles.healthCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={styles.healthHeader}>
+            <Text style={[styles.healthLabel, { color: colors.textSecondary }]}>{t('home_health_score')}</Text>
+            <View style={[styles.healthScoreBadge, {
+              backgroundColor: insights.healthLabel === 'excellent' ? colors.positive
+                : insights.healthLabel === 'good' ? colors.tint
+                : insights.healthLabel === 'fair' ? colors.warning
+                : colors.negativeMuted,
+            }]}>
+              <Text style={styles.healthScoreText}>{insights.healthScore}</Text>
+            </View>
+          </View>
+          <Text style={[styles.healthHint, { color: colors.textSecondary }]}>
+            {t(`home_health_${insights.healthLabel}`)}
+          </Text>
+          {insights.budgetStreak >= 2 && (
+            <Text style={[styles.healthStreak, { color: colors.positive }]}>
+              🔥 {t('home_streak')}: {insights.budgetStreak}
+            </Text>
+          )}
+        </View>
+      )}
+
+      {/* ── Proactive insight ── */}
+      {insights && insights.insights.length > 0 && (
+        <Pressable
+          style={[styles.insightCard, { backgroundColor: colors.tintMuted, borderColor: colors.tint }]}
+          onPress={() => router.push('/(tabs)/chat')}>
+          <Text style={styles.insightEmoji}>✨</Text>
+          <Text style={[styles.insightText, { color: colors.text }]}>{insights.insights[0]}</Text>
+          <Text style={[styles.insightLink, { color: colors.tint }]}>Ask Akili →</Text>
+        </Pressable>
+      )}
+
       {/* ── Quick actions 2×2 grid ── */}
       <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('home_quick_actions')}</Text>
       <View style={styles.actionGrid}>
@@ -129,7 +180,7 @@ export default function HomeScreen() {
           <Pressable
             key={a.labelKey}
             style={[styles.actionTile, { backgroundColor: colors.card, borderColor: colors.border }]}
-            onPress={() => router.push(a.route as any)}>
+            onPress={() => router.push(((a as any).params ? (a.route + (a as any).params) : a.route) as any)}>
             <View style={[styles.actionIconWrap, { backgroundColor: colors.tintMuted }]}>
               <Text style={styles.actionEmoji}>{a.emoji}</Text>
             </View>
@@ -218,6 +269,39 @@ const styles = StyleSheet.create({
   heroStatDivider: { width: 1, height: 36, marginHorizontal: 16 },
   heroManageBtn: { borderRadius: 12, paddingVertical: 10, paddingHorizontal: 16, alignSelf: 'flex-start' },
   heroManageText: { fontSize: 14, fontWeight: '600' },
+
+  healthCard: {
+    marginHorizontal: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+    marginBottom: 12,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  healthHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, width: '100%' },
+  healthLabel: { fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
+  healthScoreBadge: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  healthScoreText: { color: '#fff', fontSize: 16, fontWeight: '800' },
+  healthHint: { fontSize: 13, flex: 1 },
+  healthStreak: { fontSize: 12, fontWeight: '600', width: '100%' },
+
+  insightCard: {
+    marginHorizontal: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+    marginBottom: 20,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+  },
+  insightEmoji: { fontSize: 22 },
+  insightText: { flex: 1, fontSize: 14, lineHeight: 20 },
+  insightLink: { fontSize: 13, fontWeight: '600' },
 
   sectionTitle: { fontSize: 18, fontWeight: '700', paddingHorizontal: 20, marginBottom: 12 },
 

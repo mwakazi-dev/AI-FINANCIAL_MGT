@@ -13,7 +13,7 @@ import { supabase, ensureSession } from '@/lib/supabase';
 import type { BankAccount } from '@/types/database';
 import type { AccountTransaction } from '@/types/database';
 import type { Budget, BudgetCategory } from '@/types/database';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   fetchAllActivityForAccount,
   addAccountTransaction,
@@ -90,7 +90,26 @@ export default function AccountsScreen() {
     return list;
   }, [user?.id]);
 
-  useFocusEffect(useCallback(() => { setLoading(true); loadAccounts(); }, [loadAccounts]));
+  const { open } = useLocalSearchParams<{ open?: string }>();
+
+  useFocusEffect(useCallback(() => {
+    setLoading(true);
+    loadAccounts().then((list) => {
+      if (open === 'record' && list && list.length > 0) {
+        const first = list[0];
+        setSelectedAccount(first);
+        setTransactions([]);
+        setShowTxForm(true);
+        setTxType('withdrawal');
+        setTxAmount('');
+        setTxReference('');
+        setTxNote('');
+        setTxDate(new Date().toISOString().slice(0, 10));
+        setTxToAccountId(null);
+        setTxBudgetCategoryId(null);
+      }
+    });
+  }, [loadAccounts, open]));
 
   const openDetail = (a: BankAccount) => {
     setSelectedAccount(a);
