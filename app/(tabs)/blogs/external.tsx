@@ -44,15 +44,17 @@ export default function ExternalArticleDetailScreen() {
     setBookmarked(added);
   }, [user?.id, article?.id]);
 
+  const { setPendingInitialMessage } = useExternalBlog();
+
   const handleSummarize = useCallback(() => {
     const text = article
-      ? `Please summarize this finance article for me:\n\nTitle: ${article.title}\n\n${article.description || 'No description available.'}`
+      ? `Please summarize this finance article for me:\n\nTitle: ${String(article.title ?? '')}\n\n${String(article.description ?? 'No description available.')}`
       : '';
-    router.push({
-      pathname: '/(tabs)/chat',
-      params: { initialMessage: encodeURIComponent(text) },
-    } as any);
-  }, [article, router]);
+    if (text) {
+      setPendingInitialMessage(text);
+      router.push('/(tabs)/chat');
+    }
+  }, [article, router, setPendingInitialMessage]);
 
   if (!article) {
     return (

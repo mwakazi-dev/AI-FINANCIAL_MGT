@@ -23,6 +23,7 @@ import UpgradeModal from '@/components/UpgradeModal';
 import { buildFinancialContext, handleLocalQuery } from '@/lib/userContext';
 import { parseAllAkiliActions, executeAkiliAction } from '@/lib/akiliTools';
 import { useSubscription } from '@/contexts/SubscriptionContext';
+import { useExternalBlog } from '@/contexts/ExternalBlogContext';
 import {
   isBudgetCreationIntent, generateBudgetPlan,
   saveBudgetToSupabase, type PendingBudget,
@@ -128,11 +129,8 @@ export default function ChatScreen() {
   const { user, refreshProfile } = useAuth();
   const { t } = useLanguage();
   const { isPremium, refreshSubscription } = useSubscription();
+  const { consumePendingInitialMessage } = useExternalBlog();
   const canPersist = !!user?.id;
-
-  useFocusEffect(useCallback(() => {
-    refreshSubscription();
-  }, [refreshSubscription]));
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
@@ -208,7 +206,12 @@ export default function ChatScreen() {
   const loadMessages = useCallback(async (sessionId: string) => {
     const { data } = await supabase.from('chat_messages').select('*')
       .eq('session_id', sessionId).order('created_at', { ascending: true });
-    setMessages(data ?? []);
+    const rows = (data ?? []) as ChatMessageType[];
+    setMessages(rows.map((m) => {
+      const content = String(m.content ?? '');
+      const sanitized = content === '[object Object]' ? '(Message could not be displayed)' : content;
+      return { ...m, content: sanitized };
+    }));
   }, []);
 
   useEffect(() => { loadSessions(); }, [loadSessions]);
@@ -219,13 +222,16 @@ export default function ChatScreen() {
 
   const initialMessageProcessed = useRef(false);
   useEffect(() => {
-    if (!initialMessage || initialMessageProcessed.current) return;
+    const raw = Array.isArray(initialMessage) ? initialMessage[0] : initialMessage;
+    if (!raw || initialMessageProcessed.current) return;
+    if (typeof raw !== 'string') return; // prevent [object Object] when params are passed as object
     try {
-      const decoded = decodeURIComponent(initialMessage);
-      if (decoded.trim()) {
+      const decoded = decodeURIComponent(raw);
+      const trimmed = String(decoded ?? '').trim();
+      if (trimmed) {
         initialMessageProcessed.current = true;
         setInput('');
-        setTimeout(() => sendMessage(decoded.trim()), 150);
+        setTimeout(() => sendMessage(trimmed), 150);
       }
     } catch { /* ignore */ }
   }, [initialMessage]);
@@ -250,7 +256,8 @@ export default function ChatScreen() {
   };
 
   const sendMessage = async (overrideText?: string) => {
-    const text = (overrideText ?? input).trim();
+    const raw = typeof overrideText === 'string' ? overrideText : input ?? '';
+    const text = String(raw ?? '').trim();
     if (!text || loading) return;
 
     let sessionId = currentSessionId;
@@ -282,7 +289,7 @@ export default function ChatScreen() {
     setInput(''); setPendingBudget(null); setBudgetSaved(false);
     const userMsg: ChatMessageType = {
       id: '', session_id: sessionId, role: 'user',
-      content: text, metadata: null, created_at: new Date().toISOString(),
+      content: String(text), metadata: null, created_at: new Date().toISOString(),
     };
     appendMessage(userMsg);
     setLoading(true);
@@ -355,7 +362,7 @@ export default function ChatScreen() {
           for (const { action, params } of parsed.actions) {
             const result = await executeAkiliAction(user.id, action, params, { isPremium: isPremium || profileIsPremium });
             if (action === 'update_profile' && result.success) await refreshProfile();
-            results.push(result.success ? `✓ ${result.message}` : `✕ ${result.error}`);
+            results.push(result.success ? `✓ ${String(result.message ?? '')}` : `✕ ${String(result.error ?? '')}`);
           }
           const resultText = results.join('\n');
           reply = parsed.cleanReply
@@ -378,6 +385,16 @@ export default function ChatScreen() {
       });
     } finally { setLoading(false); }
   };
+
+  useFocusEffect(useCallback(() => {
+    refreshSubscription();
+    const pending = consumePendingInitialMessage();
+    if (pending && typeof pending === 'string' && pending.trim() && !initialMessageProcessed.current) {
+      initialMessageProcessed.current = true;
+      setInput('');
+      setTimeout(() => sendMessage(pending.trim()), 150);
+    }
+  }, [refreshSubscription, consumePendingInitialMessage]));
 
   const confirmSaveBudget = async () => {
     if (!pendingBudget || !user?.id) return;
@@ -541,10 +558,10 @@ export default function ChatScreen() {
                   {isTyping
                     ? <TypingDots color={colors.tint} />
                     : isUser
-                      ? <Text style={[styles.bubbleText, { color: '#fff' }]}>{m.content}</Text>
+                      ? <Text style={[styles.bubbleText, { color: '#fff' }]}>{String(m.content ?? '') === '[object Object]' ? '' : String(m.content ?? '')}</Text>
                       : (
                           <Markdown style={markdownStyles(colors)}>
-                            {m.content}
+                            {String(m.content ?? '') === '[object Object]' ? '' : String(m.content ?? '')}
                           </Markdown>
                         )
                   }
@@ -610,7 +627,7 @@ export default function ChatScreen() {
             placeholder={voiceRecognizing ? t('akili_listening') : t('akili_placeholder')}
             placeholderTextColor={colors.textSecondary}
             value={input} onChangeText={setInput}
-            onSubmitEditing={sendMessage}
+            onSubmitEditing={() => sendMessage()}
             editable={!loading && !voiceRecognizing} multiline maxLength={2000}
           />
           {canPersist && user?.id && (
@@ -635,7 +652,7 @@ export default function ChatScreen() {
             style={[styles.sendBtn, {
               backgroundColor: (!input.trim() || loading) ? colors.border : colors.tint,
             }]}
-            onPress={sendMessage} disabled={!input.trim() || loading}>
+            onPress={() => sendMessage()} disabled={!input.trim() || loading}>
             {loading
               ? <ActivityIndicator color="#fff" size="small" />
               : <Text style={styles.sendBtnText}>↑</Text>}

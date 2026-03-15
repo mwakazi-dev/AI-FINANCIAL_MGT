@@ -1,9 +1,10 @@
-import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useRouter, useFocusEffect } from 'expo-router';
+import { useState, useCallback } from 'react';
 import { useTour } from '@/contexts/TourContext';
 import {
   StyleSheet, TextInput, Pressable, Alert, Modal,
   FlatList, SafeAreaView, ScrollView, View, Text, Switch,
+  ActivityIndicator, Share,
 } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
@@ -13,6 +14,10 @@ import { useLanguage, LANGUAGES, type LangCode } from '@/contexts/LanguageContex
 import { useSubscription } from '@/contexts/SubscriptionContext';
 import UpgradeModal from '@/components/UpgradeModal';
 import { supabase } from '@/lib/supabase';
+import { getNotificationPrefs, updateNotificationPrefs, type NotificationPrefs } from '@/lib/userPreferences';
+import { exportUserData, shareExportedData } from '@/lib/dataExport';
+import { getFamilyShareLink } from '@/lib/familyShare';
+import { syncAndGetAchievements } from '@/lib/achievements';
 
 const COUNTRIES = [
   { code: 'KE', name: 'Kenya', flag: '🇰🇪' },
@@ -117,6 +122,73 @@ export default function ModalScreen() {
     ? interval === 'annually' ? 'Premium Yearly' : 'Premium Monthly'
     : t('plan_free');
   const [showUpgrade, setShowUpgrade] = useState(false);
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>({
+    notification_budget_reminders: true,
+    notification_weekly_summary: true,
+    notification_goal_reminders: true,
+  });
+  const [exporting, setExporting] = useState(false);
+  const [familyShareLink, setFamilyShareLink] = useState<string | null>(null);
+  const [achievements, setAchievements] = useState<{ streak: number; badges: { nameKey: string; descKey: string; emoji: string; unlocked: boolean }[] } | null>(null);
+
+  const loadExtras = useCallback(async () => {
+    if (!user?.id) return;
+    const [prefs, ach] = await Promise.all([
+      getNotificationPrefs(user.id),
+      syncAndGetAchievements(user.id),
+    ]);
+    setNotifPrefs(prefs);
+    setAchievements({ streak: ach.streak, badges: ach.badges });
+  }, [user?.id]);
+
+  useFocusEffect(useCallback(() => { loadExtras(); }, [loadExtras]));
+
+  const handleChangePassword = async () => {
+    if (!newPassword || newPassword.length < 6) {
+      Alert.alert(t('error'), t('settings_password_min'));
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      Alert.alert(t('error'), t('settings_password_mismatch'));
+      return;
+    }
+    setChangingPassword(true);
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    setChangingPassword(false);
+    setShowPasswordModal(false);
+    setNewPassword('');
+    setConfirmPassword('');
+    if (error) Alert.alert(t('error'), error.message);
+    else Alert.alert(t('done'), t('settings_password_changed'));
+  };
+
+  const handleExportData = async () => {
+    if (!user?.id) return;
+    setExporting(true);
+    try {
+      const path = await exportUserData(user.id);
+      await shareExportedData(path);
+    } catch (e) {
+      Alert.alert(t('error'), e instanceof Error ? e.message : 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleFamilyShare = async () => {
+    if (!user?.id) return;
+    const result = await getFamilyShareLink(user.id);
+    if (!result) {
+      Alert.alert(t('error'), 'Could not create share link');
+      return;
+    }
+    setFamilyShareLink(result.link);
+    await Share.share({ message: result.link, title: t('settings_family_share_title') });
+  };
 
   const selectedCurrency = CURRENCIES.find((c) => c.code === currency);
   const filteredCurrencies = CURRENCIES.filter(
@@ -218,6 +290,76 @@ export default function ModalScreen() {
                 </Pressable>
               );
             })}
+          </View>
+        </View>
+
+        {/* Notifications */}
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
+          {t('settings_section_notifications')}
+        </Text>
+        <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={[styles.settingsRow, { borderBottomColor: colors.border }]}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>📊</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('notify_budget_reminders')}</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>Alerts when budget is near limit</Text>
+              </View>
+            </View>
+            <Switch
+              value={notifPrefs.notification_budget_reminders}
+              onValueChange={async (v) => {
+                const next = { ...notifPrefs, notification_budget_reminders: v };
+                setNotifPrefs(next);
+                if (user?.id) await updateNotificationPrefs(user.id, next);
+              }}
+              trackColor={{ false: colors.border, true: (colors.tint ?? '#0D9488') + '80' }}
+              thumbColor={notifPrefs.notification_budget_reminders ? (colors.tint ?? '#0D9488') : colors.textSecondary}
+            />
+          </View>
+          <View style={[styles.settingsRow, { borderBottomColor: colors.border }]}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>📧</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('notify_weekly_summary')}</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>Weekly digest by email</Text>
+              </View>
+            </View>
+            <Switch
+              value={notifPrefs.notification_weekly_summary}
+              onValueChange={async (v) => {
+                const next = { ...notifPrefs, notification_weekly_summary: v };
+                setNotifPrefs(next);
+                if (user?.id) await updateNotificationPrefs(user.id, next);
+              }}
+              trackColor={{ false: colors.border, true: (colors.tint ?? '#0D9488') + '80' }}
+              thumbColor={notifPrefs.notification_weekly_summary ? (colors.tint ?? '#0D9488') : colors.textSecondary}
+            />
+          </View>
+          <View style={[styles.settingsRow, { borderBottomWidth: 0 }]}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>🎯</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('notify_goal_reminders')}</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>Reminders for savings goals</Text>
+              </View>
+            </View>
+            <Switch
+              value={notifPrefs.notification_goal_reminders}
+              onValueChange={async (v) => {
+                const next = { ...notifPrefs, notification_goal_reminders: v };
+                setNotifPrefs(next);
+                if (user?.id) await updateNotificationPrefs(user.id, next);
+              }}
+              trackColor={{ false: colors.border, true: (colors.tint ?? '#0D9488') + '80' }}
+              thumbColor={notifPrefs.notification_goal_reminders ? (colors.tint ?? '#0D9488') : colors.textSecondary}
+            />
           </View>
         </View>
 
@@ -356,6 +498,88 @@ export default function ModalScreen() {
           </Pressable>
         </View>
 
+        {/* Data & Privacy */}
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
+          {t('settings_section_data')}
+        </Text>
+        <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Pressable
+            style={[styles.settingsRow, { borderBottomColor: colors.border }]}
+            onPress={handleExportData}
+            disabled={exporting}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>📤</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('settings_export_data')}</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>{t('settings_export_data_hint')}</Text>
+              </View>
+            </View>
+            {exporting ? (
+              <ActivityIndicator size="small" color={colors.tint} />
+            ) : (
+              <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
+            )}
+          </Pressable>
+          <Pressable style={[styles.settingsRow, { borderBottomWidth: 0 }]} onPress={handleFamilyShare}>
+            <View style={styles.settingsRowLeft}>
+              <View style={[styles.settingsIcon, { backgroundColor: colors.tintMuted }]}>
+                <Text style={styles.settingsEmoji}>👨‍👩‍👧‍👦</Text>
+              </View>
+              <View>
+                <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('settings_family_share')}</Text>
+                <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>{t('settings_family_share_hint')}</Text>
+              </View>
+            </View>
+            <Text style={[styles.settingsChevron, { color: colors.textSecondary }]}>›</Text>
+          </Pressable>
+        </View>
+
+        {/* Achievements */}
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
+          {t('settings_section_achievements')}
+        </Text>
+        <View style={[styles.settingsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          {achievements && (
+            <>
+              <View style={[styles.settingsRow, { borderBottomColor: colors.border }]}>
+                <View style={styles.settingsRowLeft}>
+                  <Text style={[styles.settingsLabel, { color: colors.text }]}>{t('home_streak')}</Text>
+                  <Text style={[styles.settingsHint, { color: colors.textSecondary }]}>
+                    {achievements.streak} {t('home_streak')}
+                  </Text>
+                </View>
+                <Text style={[styles.settingsCurrencyCode, { color: colors.tint }]}>{achievements.streak} 🔥</Text>
+              </View>
+              <View style={{ padding: 16, gap: 12, flexDirection: 'row', flexWrap: 'wrap' }}>
+                {achievements.badges.map((b) => (
+                  <View
+                    key={b.nameKey}
+                    style={{
+                      opacity: b.unlocked ? 1 : 0.4,
+                      alignItems: 'center',
+                      minWidth: 70,
+                    }}>
+                    <Text style={{ fontSize: 28 }}>{b.emoji}</Text>
+                    <Text style={[styles.settingsHint, { color: colors.textSecondary, marginTop: 4, textAlign: 'center' }]}>
+                      {t(b.nameKey)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+              {achievements.badges.every((b) => !b.unlocked) && (
+                <Text style={[styles.settingsHint, { color: colors.textSecondary, paddingHorizontal: 16, paddingBottom: 16 }]}>
+                  {t('achievements_empty')}
+                </Text>
+              )}
+            </>
+          )}
+          {!achievements && (
+            <Text style={[styles.settingsHint, { color: colors.textSecondary, padding: 16 }]}>{t('loading')}</Text>
+          )}
+        </View>
+
         {/* Legal */}
         <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
           {t('legal_section')}
@@ -390,6 +614,49 @@ export default function ModalScreen() {
       </ScrollView>
 
       <UpgradeModal visible={showUpgrade} onClose={() => setShowUpgrade(false)} />
+
+      {/* ── Password change modal ── */}
+      <Modal visible={showPasswordModal} animationType="slide" presentationStyle="pageSheet"
+        onRequestClose={() => setShowPasswordModal(false)}>
+        <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
+          <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
+            <Text style={[styles.pickerTitle, { color: colors.text }]}>{t('settings_password_change')}</Text>
+            <Pressable onPress={() => setShowPasswordModal(false)}>
+              <Text style={[styles.pickerDone, { color: colors.tint }]}>{t('close')}</Text>
+            </Pressable>
+          </View>
+          <View style={{ padding: 20, gap: 16 }}>
+            <TextInput
+              style={[styles.searchInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder={t('settings_new_password')}
+              placeholderTextColor={colors.textSecondary}
+              value={newPassword}
+              onChangeText={setNewPassword}
+              secureTextEntry
+              autoCapitalize="none"
+            />
+            <TextInput
+              style={[styles.searchInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder={t('settings_confirm_password')}
+              placeholderTextColor={colors.textSecondary}
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              secureTextEntry
+              autoCapitalize="none"
+            />
+            <Pressable
+              style={[styles.saveBtn, { backgroundColor: changingPassword ? colors.border : colors.tint }]}
+              onPress={handleChangePassword}
+              disabled={changingPassword}>
+              {changingPassword ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.saveBtnText}>{t('auth_save_password')}</Text>
+              )}
+            </Pressable>
+          </View>
+        </SafeAreaView>
+      </Modal>
 
       {/* ── Currency picker modal ── */}
       <Modal visible={currencyPickerVisible} animationType="slide" presentationStyle="pageSheet"

@@ -62,6 +62,45 @@ export const translations = {
     theme_system:       'System',
     sign_out:           'Sign out',
 
+    // Settings: Security
+    settings_section_security:   'Security',
+    settings_password_change:   'Change password',
+    settings_new_password:      'New password',
+    settings_confirm_password:  'Confirm password',
+    settings_password_min:      'Password must be at least 6 characters.',
+    settings_password_mismatch: 'Passwords do not match.',
+    settings_password_changed:  'Password updated successfully.',
+
+    // Settings: Notifications
+    settings_section_notifications: 'Notifications',
+    notify_budget_reminders:   'Budget reminders',
+    notify_weekly_summary:     'Weekly summary',
+    notify_goal_reminders:     'Goal reminders',
+
+    // Settings: Data & Sharing
+    settings_section_data:     'Data & Privacy',
+    settings_export_data:      'Export my data',
+    settings_export_data_hint: 'Download all your data (GDPR)',
+    settings_family_share:     'Share with family',
+    settings_family_share_hint: 'Read-only dashboard link',
+    settings_family_share_title: 'Family dashboard link',
+
+    // Settings: Achievements
+    settings_section_achievements: 'Achievements',
+    achievement_streak_7:       '7-day streak',
+    achievement_streak_7_desc:  'Stay within budget for 7 days',
+    achievement_streak_30:     '30-day streak',
+    achievement_streak_30_desc:'Stay within budget for 30 days',
+    achievement_streak_90:     '90-day streak',
+    achievement_streak_90_desc:'Stay within budget for 90 days',
+    achievement_first_budget:  'First budget',
+    achievement_first_budget_desc: 'Created your first budget',
+    achievement_first_goal:    'First goal',
+    achievement_first_goal_desc: 'Set your first savings goal',
+    achievement_saver:         'Saver',
+    achievement_saver_desc:    'Added your first account',
+    achievements_empty:        'Earn badges by budgeting and saving',
+
     // Auth
     auth_login:          'Log in',
     auth_signup:         'Sign up',

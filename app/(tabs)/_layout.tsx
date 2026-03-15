@@ -4,6 +4,7 @@ import { useColorScheme } from '@/components/useColorScheme';
 import { useClientOnlyValue } from '@/components/useClientOnlyValue';
 import Colors from '@/constants/Colors';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { ExternalBlogProvider } from '@/contexts/ExternalBlogContext';
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
@@ -11,6 +12,7 @@ export default function TabLayout() {
   const { t } = useLanguage();
 
   return (
+    <ExternalBlogProvider>
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: colors.tint,
@@ -89,5 +91,6 @@ export default function TabLayout() {
       <Tabs.Screen name="more" options={{ href: null }} />
       <Tabs.Screen name="two" options={{ href: null }} />
     </Tabs>
+    </ExternalBlogProvider>
   );
 }
