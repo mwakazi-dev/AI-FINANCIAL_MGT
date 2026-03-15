@@ -29,6 +29,7 @@ import {
 } from '@/lib/goals';
 import { createBill, deleteBill, listBills, type BillRecurrence } from '@/lib/bills';
 import { getShareLink } from '@/lib/budgetShare';
+import { addHolding, deleteHolding, listHoldings } from '@/lib/invest';
 
 export type AkiliAction =
   | 'create_account'
@@ -50,7 +51,9 @@ export type AkiliAction =
   | 'add_bill'
   | 'delete_bill'
   | 'add_budget_category'
-  | 'share_budget';
+  | 'share_budget'
+  | 'add_holding'
+  | 'delete_holding';
 
 export type AkiliParams = {
   create_account?: { name: string; account_type?: string; balance?: number; currency?: string; color?: string };
@@ -94,6 +97,8 @@ export type AkiliParams = {
   delete_bill?: { bill_id?: string; bill_name?: string };
   add_budget_category?: { budget_name?: string; budget_id?: string; category_name: string; planned_amount: number };
   share_budget?: { budget_name?: string; budget_id?: string };
+  add_holding?: { symbol: string; quantity: number; avg_cost: number; asset_type?: string; currency?: string };
+  delete_holding?: { holding_id?: string; symbol?: string };
 };
 
 export interface AkiliActionResult {
@@ -472,6 +477,38 @@ export async function executeAkiliAction(
         const result = await getShareLink(budget.id);
         if (!result) return { success: false, message: '', error: 'Could not get share link' };
         return { success: true, message: `Share link for "${budget.name}": ${result.link}\n\nShare this link with household members so they can join and view the budget.` };
+      }
+
+      case 'add_holding': {
+        const p = params as AkiliParams['add_holding'];
+        if (!p?.symbol?.trim() || typeof p?.quantity !== 'number' || typeof p?.avg_cost !== 'number')
+          return { success: false, message: '', error: 'symbol, quantity, and avg_cost required' };
+        const symbol = p.symbol.trim().toUpperCase();
+        const quantity = Number(p.quantity);
+        const avg_cost = Number(p.avg_cost);
+        if (quantity <= 0 || avg_cost < 0)
+          return { success: false, message: '', error: 'quantity must be positive, avg_cost non-negative' };
+        const currency = (p.currency ?? 'USD').trim() || 'USD';
+        const asset_type = p.asset_type && ['stock', 'etf', 'mutual_fund', 'bond', 'cash', 'other'].includes(p.asset_type) ? p.asset_type : 'stock';
+        const holding = await addHolding(userId, { symbol, quantity, avg_cost, asset_type, currency });
+        if (!holding) return { success: false, message: '', error: 'Failed to add holding' };
+        return { success: true, message: `Added ${quantity} ${symbol} @ ${currency} ${avg_cost.toLocaleString()} avg to your portfolio.` };
+      }
+
+      case 'delete_holding': {
+        const p = params as AkiliParams['delete_holding'];
+        if (p?.holding_id) {
+          await deleteHolding(userId, p.holding_id);
+          return { success: true, message: 'Holding removed from your portfolio.' };
+        }
+        if (p?.symbol?.trim()) {
+          const holdings = await listHoldings(userId);
+          const match = holdings.find((h) => h.symbol.toUpperCase() === p!.symbol!.trim().toUpperCase());
+          if (!match) return { success: false, message: '', error: `No holding with symbol "${p.symbol}" found` };
+          await deleteHolding(userId, match.id);
+          return { success: true, message: `Removed ${match.symbol} from your portfolio.` };
+        }
+        return { success: false, message: '', error: 'holding_id or symbol required' };
       }
 
       default:

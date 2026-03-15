@@ -69,6 +69,14 @@ export type GoalData = {
   completed_at: string | null;
 };
 
+export type HoldingData = {
+  symbol: string;
+  quantity: number;
+  avg_cost: number;
+  asset_type: string;
+  cost_basis: number;
+};
+
 export type FinancialData = {
   accounts: BankAccountData[];
   budgets: BudgetData[];
@@ -80,6 +88,7 @@ export type FinancialData = {
   currency: string;
   dashboardWidgets: { kind: string }[];
   goals: GoalData[];
+  holdings: HoldingData[];
 };
 
 
@@ -98,6 +107,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
     widgetsRes,
     goalsRes,
     billsRes,
+    holdingsRes,
   ] = await Promise.all([
     (supabase as any)
       .from('bank_accounts')
@@ -143,6 +153,11 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
       .eq('user_id', userId)
       .order('due_date', { ascending: true })
       .limit(20),
+    (supabase as any)
+      .from('portfolio_holdings')
+      .select('symbol, quantity, avg_cost, asset_type')
+      .eq('user_id', userId)
+      .order('symbol'),
   ]);
 
   const accounts = (accountsRes.data ?? []) as (BankAccountData & { id?: string })[];
@@ -179,6 +194,14 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
   const widgets = (widgetsRes.data ?? []) as { kind: string }[];
   const goals = (goalsRes.data ?? []) as GoalData[];
   const bills = (billsRes.data ?? []) as BillData[];
+  const holdingsRaw = (holdingsRes.data ?? []) as { symbol: string; quantity: number; avg_cost: number; asset_type: string }[];
+  const holdings: HoldingData[] = holdingsRaw.map((h) => ({
+    symbol: h.symbol,
+    quantity: Number(h.quantity),
+    avg_cost: Number(h.avg_cost),
+    asset_type: h.asset_type ?? 'stock',
+    cost_basis: Number(h.quantity) * Number(h.avg_cost),
+  }));
 
   const accountIdToName = new Map<string, string>();
   for (const a of accounts) {
@@ -212,6 +235,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
     currency,
     dashboardWidgets: widgets,
     goals,
+    holdings,
   };
 
   const accountsSection =
@@ -279,7 +303,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
 - Home: dashboard with widgets, quick actions (Budget, Invest, Accounts, Akili).
 - Budget: create and manage budgets with categories; spending is tracked per category. Budgets can be shared with household members via share links (owners can get a link, others join to view the same budget).
 - Bills: recurring expenses with due dates (rent, utilities, etc.); reminders tied to due dates. User can add, list, and delete bills. Upcoming bills appear in the Budget tab.
-- Invest: set risk tolerance and get AI investment advice (free tier: 1 advice/month).
+- Invest: portfolio tracker (holdings: symbol, quantity, avg cost, asset type), what-if scenarios (monthly contribution, years, expected return), growth chart, asset mix by age/risk, risk-adjusted returns, live prices. User can add/remove holdings in the Invest tab or ask you. AI advice (free tier: 1 advice/month).
 - Accounts: bank accounts and per-account transactions (deposits, withdrawals, transfers). Balances are updated from these transactions.
 - Goals: yearly, quarterly, monthly, weekly, and daily goals (financial, health, personal, career, learning). User can add, complete, update, or delete goals. You can create and manage goals for them via actions below.
 - Akili: this chat. User can ask for balance, budgets, transactions, goals, advice, or say "Add a widget showing X" to add a dashboard widget.
@@ -315,6 +339,9 @@ ${widgetsSection}
 
 === GOALS (yearly / quarterly / weekly — life & financial) ===
 ${goals.length > 0 ? goals.map((g) => `  - [${g.status}] ${g.title} (${g.period_type} ${g.period_value})${g.target_amount != null ? ` — ${g.currency ?? currency} ${Number(g.target_amount).toLocaleString()}` : ''}${g.description ? ` — ${g.description}` : ''}`).join('\n') : '  (none — user can add in Goals tab or ask you to create one)'}
+
+=== PORTFOLIO HOLDINGS (Invest tab — stocks, ETFs, mutual funds) ===
+${holdings.length > 0 ? holdings.map((h) => `  - ${h.symbol}: ${h.quantity} shares @ ${currency} ${h.avg_cost.toLocaleString()} avg (${h.asset_type}), cost basis ${currency} ${h.cost_basis.toLocaleString()}`).join('\n') : '  (none — user can add in Invest tab or ask you: "Add 10 AAPL at 150" or "Add 5 MSFT @ 400" to add holdings)'}
 
 Rules:
 - Answer using the REAL data above. If something is "(none)" or empty, tell the user and point them to the right tab (Accounts, Budget, Settings, Invest).
@@ -356,6 +383,8 @@ Valid actions (use account_name or budget_name when you don't have id):
 - delete_bill: {"action":"delete_bill","params":{"bill_name":"..."}} or bill_id
 - add_budget_category: {"action":"add_budget_category","params":{"budget_name":"...","category_name":"...","planned_amount":500}} — e.g. "Add 500 to Groceries category"
 - share_budget: {"action":"share_budget","params":{"budget_name":"..."}} — returns share link for household members to join
+- add_holding: {"action":"add_holding","params":{"symbol":"AAPL","quantity":10,"avg_cost":150,"asset_type":"stock|etf|mutual_fund|bond|cash|other","currency":"USD"}} — e.g. "Add 10 AAPL at 150" or "Add 5 MSFT to my portfolio"
+- delete_holding: {"action":"delete_holding","params":{"symbol":"AAPL"}} or holding_id — e.g. "Remove AAPL from my portfolio"
 
 Respect free-tier limits (2 accounts, 1 budget, 30 transactions/month, 1 widget). If at limit, do not output AKILI_ACTION; instead tell the user to upgrade.`;
 
@@ -368,7 +397,7 @@ Respect free-tier limits (2 accounts, 1 budget, 30 transactions/month, 1 widget)
  */
 export function handleLocalQuery(query: string, data: FinancialData): string | null {
   const q = query.toLowerCase().trim();
-  const { accounts, budgets, bills, transactions, accountTransactions, profile, totalBalance, currency, goals } = data;
+  const { accounts, budgets, bills, transactions, accountTransactions, profile, totalBalance, currency, goals, holdings } = data;
 
   if (q.length > 60 || q.split(' ').length > 10) return null;
 
@@ -491,6 +520,22 @@ export function handleLocalQuery(query: string, data: FinancialData): string | n
       )
       .join('\n');
     return `**${b.name}** (${b.period})\nTotal: ${currency} ${Number(b.total_amount).toLocaleString()} | Spent: ${currency} ${totalSpent.toLocaleString()} | Remaining: ${currency} ${remaining.toLocaleString()}\n\n${lines}`;
+  }
+
+  // Portfolio / holdings
+  const isPortfolioQuery =
+    /^(show|list|what are|get)?\s*(my\s*)?(portfolio|holdings?|investments?)\??$/.test(q) ||
+    q === 'my portfolio' ||
+    q === 'my holdings';
+  if (isPortfolioQuery) {
+    if (holdings.length === 0) {
+      return `You don't have any portfolio holdings yet. Go to the **Invest** tab to add stocks, ETFs, or funds — or ask me to add one (e.g. "Add 10 AAPL at 150" or "Add 5 MSFT to my portfolio").`;
+    }
+    const lines = holdings.map(
+      (h) => `• ${h.symbol}: ${h.quantity} shares @ ${currency} ${h.avg_cost.toLocaleString()} avg (${h.asset_type}) — cost basis ${currency} ${h.cost_basis.toLocaleString()}`
+    );
+    const totalCost = holdings.reduce((s, h) => s + h.cost_basis, 0);
+    return `Your **portfolio** (${holdings.length} holding${holdings.length > 1 ? 's' : ''}):\n\n${lines.join('\n')}\n\n**Total cost basis: ${currency} ${totalCost.toLocaleString()}**\n\n(Live prices and P&L appear in the Invest tab.)`;
   }
 
   // Recent transactions (prefer account transactions; fallback to legacy)
