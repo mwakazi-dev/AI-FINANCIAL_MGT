@@ -31,6 +31,7 @@ export default function BudgetScreen() {
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [showAccountPicker, setShowAccountPicker] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
+  const [prevMonthSavings, setPrevMonthSavings] = useState<{ planned: number; spent: number; name: string } | null>(null);
 
   const { t } = useLanguage();
   const income = profile?.monthly_income ?? 0;
@@ -60,8 +61,29 @@ export default function BudgetScreen() {
     setCategories(data ?? []);
   }, [selectedBudgetId]);
 
+  /** Load previous month's budget to show savings (planned - spent) */
+  const loadPreviousMonthSavings = useCallback(async () => {
+    if (!selectedBudgetId || !user?.id) { setPrevMonthSavings(null); return; }
+    const sel = budgets.find((b) => b.id === selectedBudgetId);
+    if (!sel?.start_date) { setPrevMonthSavings(null); return; }
+    const { data: prevBudgets } = await (supabase as any)
+      .from('budgets')
+      .select('id, name')
+      .eq('user_id', user.id)
+      .lt('end_date', sel.start_date)
+      .order('end_date', { ascending: false })
+      .limit(1);
+    const prev = (prevBudgets ?? [])[0] as { id: string; name: string } | undefined;
+    if (!prev) { setPrevMonthSavings(null); return; }
+    const { data: prevCats } = await supabase.from('budget_categories').select('planned_amount, spent_amount').eq('budget_id', prev.id);
+    const planned = (prevCats ?? []).reduce((s: number, c: { planned_amount: number }) => s + c.planned_amount, 0);
+    const spent = (prevCats ?? []).reduce((s: number, c: { spent_amount: number }) => s + c.spent_amount, 0);
+    setPrevMonthSavings({ planned, spent, name: prev.name });
+  }, [selectedBudgetId, user?.id, budgets]);
+
   useFocusEffect(useCallback(() => { loadBudgets(); loadAccounts(); }, [loadBudgets, loadAccounts]));
   useEffect(() => { loadCategories(); }, [loadCategories]);
+  useEffect(() => { loadPreviousMonthSavings(); }, [loadPreviousMonthSavings]);
 
   const linkBudgetToAccount = async (accountId: string | null) => {
     if (!selectedBudgetId || !user?.id) return;
@@ -217,6 +239,20 @@ export default function BudgetScreen() {
                 <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>
                   {(spentPercent * 100).toFixed(0)}% of budget used
                 </Text>
+                {prevMonthSavings && (
+                  <View style={[styles.prevMonthRow, { borderTopColor: colors.border }]}>
+                    <Text style={[styles.prevMonthLabel, { color: colors.textSecondary }]}>Last month</Text>
+                    {prevMonthSavings.planned - prevMonthSavings.spent >= 0 ? (
+                      <Text style={[styles.prevMonthVal, { color: colors.positive }]}>
+                        You saved {currency} {(prevMonthSavings.planned - prevMonthSavings.spent).toLocaleString()}
+                      </Text>
+                    ) : (
+                      <Text style={[styles.prevMonthVal, { color: colors.negative }]}>
+                        You overspent by {currency} {Math.abs(prevMonthSavings.planned - prevMonthSavings.spent).toLocaleString()}
+                      </Text>
+                    )}
+                  </View>
+                )}
                 <Pressable
                   style={[styles.linkedAccountRow, { borderTopColor: colors.border }]}
                   onPress={() => setShowAccountPicker(true)}>
@@ -418,6 +454,14 @@ const styles = StyleSheet.create({
   linkedAccountLabel: { fontSize: 13, fontWeight: '600', flexShrink: 0 },
   linkedAccountValue: { fontSize: 15, fontWeight: '700', flex: 1, textAlign: 'right', marginHorizontal: 8, minWidth: 0 },
   linkedAccountChevron: { fontSize: 20, fontWeight: '300', flexShrink: 0 },
+
+  prevMonthRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    marginTop: 16, paddingTop: 16, borderTopWidth: StyleSheet.hairlineWidth,
+    minWidth: 0,
+  },
+  prevMonthLabel: { fontSize: 13, fontWeight: '600', flexShrink: 0 },
+  prevMonthVal: { fontSize: 14, fontWeight: '700', flex: 1, textAlign: 'right', marginLeft: 8 },
 
   pickerContainer: { flex: 1 },
   pickerHeader: {

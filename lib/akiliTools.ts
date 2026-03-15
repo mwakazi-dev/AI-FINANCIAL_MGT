@@ -319,9 +319,11 @@ export async function executeAkiliAction(
       }
 
       case 'update_profile': {
-        const p = params as AkiliParams['update_profile'];
+        const p = params as AkiliParams['update_profile'] & { income?: number | string };
         const updates: Record<string, unknown> = {};
-        if (typeof p?.monthly_income === 'number') updates.monthly_income = p.monthly_income;
+        const rawIncome = p?.monthly_income ?? p?.income;
+        const incomeVal = typeof rawIncome === 'number' ? rawIncome : (typeof rawIncome === 'string' ? parseFloat(String(rawIncome).replace(/[,\s]/g, '')) : NaN);
+        if (!isNaN(incomeVal) && incomeVal >= 0) updates.monthly_income = incomeVal;
         if (p?.currency?.trim()) updates.currency = p.currency.trim();
         if (p?.risk_tolerance && ['conservative', 'moderate', 'aggressive'].includes(p.risk_tolerance))
           updates.risk_tolerance = p.risk_tolerance;

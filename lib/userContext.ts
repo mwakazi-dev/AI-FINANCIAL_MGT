@@ -310,6 +310,7 @@ Examples:
 - User: "Delete my Savings account" → output: AKILI_ACTION:{"action":"delete_account","params":{"account_name":"Savings"}}
 - User: "Delete all my accounts" or "Delete all available accounts" → output: AKILI_ACTION:{"action":"delete_all_accounts","params":{}}
 - User: "Create a savings account called Emergency with 10000" → output: AKILI_ACTION:{"action":"create_account","params":{"name":"Emergency","account_type":"savings","balance":10000}}
+- User: "Set my monthly income to 190000 KES" or "Update my income to KES 190000" → output: AKILI_ACTION:{"action":"update_profile","params":{"monthly_income":190000,"currency":"KES"}} — when user asks to update income, you MUST include monthly_income in params.
 
 Valid actions (use account_name or budget_name when you don't have id):
 - create_account: {"action":"create_account","params":{"name":"...","account_type":"checking|savings|credit|investment|other","balance":0,"currency":"USD","color":"#0D9488"}} — color is optional hex (e.g. #0D9488, #7C3AED, #2563EB)
@@ -323,7 +324,7 @@ Valid actions (use account_name or budget_name when you don't have id):
 - delete_budget: {"action":"delete_budget","params":{"budget_name":"..."}}
 - add_widget: {"action":"add_widget","params":{"kind":"spending_by_category|budget_progress|income_vs_expense|recent_transactions"}}
 - delete_widget: {"action":"delete_widget","params":{"kind":"..."}}
-- update_profile: {"action":"update_profile","params":{"monthly_income":5000,"currency":"KES","risk_tolerance":"moderate","country":"KE"}}
+- update_profile: {"action":"update_profile","params":{"monthly_income":5000,"currency":"KES","risk_tolerance":"moderate","country":"KE"}} — for income changes, ALWAYS include monthly_income as number in params
 - create_goal: {"action":"create_goal","params":{"title":"...","description":"...","period_type":"yearly|quarterly|monthly|weekly|daily","period_value":"2025|2025-Q2|2025-03|2025-W22|2025-03-09","category":"financial|health|personal|career|learning|other","target_amount":1000,"currency":"USD"}}
 - update_goal: {"action":"update_goal","params":{"goal_id":"uuid"|"goal_title":"...","title":"...","description":"...","target_amount":1000}}
 - complete_goal: {"action":"complete_goal","params":{"goal_id":"uuid"|"goal_title":"..."}}

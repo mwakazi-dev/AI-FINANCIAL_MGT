@@ -225,6 +225,7 @@ export interface Database {
           note: string | null;
           transaction_date: string;
           transfer_to_account_id: string | null;
+          budget_category_id: string | null;
           created_at: string;
         };
         Insert: {
@@ -237,6 +238,7 @@ export interface Database {
           note?: string | null;
           transaction_date?: string;
           transfer_to_account_id?: string | null;
+          budget_category_id?: string | null;
           created_at?: string;
         };
         Update: Partial<Database['public']['Tables']['account_transactions']['Insert']>;

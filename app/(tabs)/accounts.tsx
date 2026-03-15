@@ -12,7 +12,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase, ensureSession } from '@/lib/supabase';
 import type { BankAccount } from '@/types/database';
 import type { AccountTransaction } from '@/types/database';
-import type { Budget } from '@/types/database';
+import type { Budget, BudgetCategory } from '@/types/database';
 import { useFocusEffect } from 'expo-router';
 import {
   fetchAllActivityForAccount,
@@ -72,6 +72,8 @@ export default function AccountsScreen() {
   const [txNote, setTxNote] = useState('');
   const [txDate, setTxDate] = useState(new Date().toISOString().slice(0, 10));
   const [txToAccountId, setTxToAccountId] = useState<string | null>(null);
+  const [txBudgetCategoryId, setTxBudgetCategoryId] = useState<string | null>(null);
+  const [budgetCategoriesForTx, setBudgetCategoriesForTx] = useState<BudgetCategory[]>([]);
   const [savingTx, setSavingTx] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
 
@@ -97,6 +99,7 @@ export default function AccountsScreen() {
     setTxAmount(''); setTxReference(''); setTxNote('');
     setTxDate(new Date().toISOString().slice(0, 10));
     setTxToAccountId(null);
+    setTxBudgetCategoryId(null);
   };
 
   const loadTransactions = useCallback(async () => {
@@ -113,6 +116,33 @@ export default function AccountsScreen() {
     setLinkedBudgets((data ?? []) as Budget[]);
   }, [selectedAccount?.id, user?.id]);
 
+  /** Load budget categories for the transaction date (budget linked to account, covering txDate) */
+  const loadBudgetCategoriesForTx = useCallback(async () => {
+    if (!selectedAccount?.id || !user?.id || txType !== 'withdrawal') {
+      setBudgetCategoriesForTx([]);
+      return;
+    }
+    const { data: budgetRows } = await (supabase as any)
+      .from('budgets')
+      .select('id')
+      .eq('user_id', user.id)
+      .eq('bank_account_id', selectedAccount.id)
+      .lte('start_date', txDate)
+      .gte('end_date', txDate);
+    const budget = (budgetRows ?? [])[0] as { id: string } | undefined;
+    if (!budget) {
+      setBudgetCategoriesForTx([]);
+      setTxBudgetCategoryId(null);
+      return;
+    }
+    const { data: catRows } = await supabase.from('budget_categories').select('*').eq('budget_id', budget.id).order('planned_amount', { ascending: false });
+    setBudgetCategoriesForTx((catRows ?? []) as BudgetCategory[]);
+    setTxBudgetCategoryId((prev) => {
+      const stillValid = (catRows ?? []).some((c: { id: string }) => c.id === prev);
+      return stillValid ? prev : null;
+    });
+  }, [selectedAccount?.id, user?.id, txType, txDate]);
+
   useEffect(() => {
     if (selectedAccount) {
       loadTransactions();
@@ -121,6 +151,15 @@ export default function AccountsScreen() {
       setLinkedBudgets([]);
     }
   }, [selectedAccount, loadTransactions, loadLinkedBudgets]);
+
+  useEffect(() => {
+    if (showTxForm && selectedAccount && txType === 'withdrawal') {
+      loadBudgetCategoriesForTx();
+    } else if (txType !== 'withdrawal') {
+      setBudgetCategoriesForTx([]);
+      setTxBudgetCategoryId(null);
+    }
+  }, [showTxForm, selectedAccount?.id, txType, txDate, loadBudgetCategoriesForTx]);
 
   const closeDetail = () => {
     setSelectedAccount(null);
@@ -214,6 +253,7 @@ export default function AccountsScreen() {
       note: txNote.trim() || null,
       transaction_date: txDate,
       transfer_to_account_id: txType === 'transfer' ? txToAccountId : null,
+      budget_category_id: txType === 'withdrawal' ? txBudgetCategoryId : null,
     });
     setSavingTx(false);
     if (result.success) {
@@ -221,6 +261,8 @@ export default function AccountsScreen() {
       setTxAmount(''); setTxReference(''); setTxNote('');
       setTxDate(new Date().toISOString().slice(0, 10));
       setTxToAccountId(null);
+      setTxBudgetCategoryId(null);
+      setTxBudgetCategoryId(null);
       const list = await loadAccounts();
       if (selectedAccount) {
         const updated = list.find((a) => a.id === selectedAccount.id);
@@ -485,6 +527,35 @@ export default function AccountsScreen() {
                   </Pressable>
                 ))}
               </View>
+              {txType === 'withdrawal' && budgetCategoriesForTx.length > 0 && (
+                <>
+                  <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Budget category (optional)</Text>
+                  <View style={styles.transferAccountList}>
+                    <Pressable
+                      style={[styles.transferAccountItem, {
+                        backgroundColor: !txBudgetCategoryId ? colors.tint + '15' : colors.card,
+                        borderColor: !txBudgetCategoryId ? colors.tint : colors.border,
+                      }]}
+                      onPress={() => setTxBudgetCategoryId(null)}>
+                      <Text style={[styles.transferAccountName, { color: colors.text }]}>None</Text>
+                    </Pressable>
+                    {budgetCategoriesForTx.map((cat) => (
+                      <Pressable
+                        key={cat.id}
+                        style={[styles.transferAccountItem, {
+                          backgroundColor: txBudgetCategoryId === cat.id ? colors.tint + '15' : colors.card,
+                          borderColor: txBudgetCategoryId === cat.id ? colors.tint : colors.border,
+                        }]}
+                        onPress={() => setTxBudgetCategoryId(cat.id)}>
+                        <Text style={[styles.transferAccountName, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">{cat.name}</Text>
+                        <Text style={[styles.transferAccountBal, { color: colors.textSecondary }]}>
+                          {selectedAccount?.currency ?? profile?.currency ?? 'USD'}{' '}{Number(cat.planned_amount).toLocaleString()}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              )}
               {txType === 'transfer' && (
                 <>
                   <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('tx_to_account')}</Text>
@@ -500,6 +571,35 @@ export default function AccountsScreen() {
                         <Text style={[styles.transferAccountName, { color: colors.text }]}>{acc.name}</Text>
                         <Text style={[styles.transferAccountBal, { color: colors.textSecondary }]}>
                           {acc.currency} {Number(acc.balance).toLocaleString()}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              )}
+              {txType === 'withdrawal' && budgetCategoriesForTx.length > 0 && (
+                <>
+                  <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Budget category (optional)</Text>
+                  <View style={styles.transferAccountList}>
+                    <Pressable
+                      style={[styles.transferAccountItem, {
+                        backgroundColor: !txBudgetCategoryId ? colors.tint + '15' : colors.card,
+                        borderColor: !txBudgetCategoryId ? colors.tint : colors.border,
+                      }]}
+                      onPress={() => setTxBudgetCategoryId(null)}>
+                      <Text style={[styles.transferAccountName, { color: colors.text }]}>None</Text>
+                    </Pressable>
+                    {budgetCategoriesForTx.map((cat) => (
+                      <Pressable
+                        key={cat.id}
+                        style={[styles.transferAccountItem, {
+                          backgroundColor: txBudgetCategoryId === cat.id ? colors.tint + '15' : colors.card,
+                          borderColor: txBudgetCategoryId === cat.id ? colors.tint : colors.border,
+                        }]}
+                        onPress={() => setTxBudgetCategoryId(cat.id)}>
+                        <Text style={[styles.transferAccountName, { color: colors.text }]}>{cat.name}</Text>
+                        <Text style={[styles.transferAccountBal, { color: colors.textSecondary }]}>
+                          {cat.currency ?? defaultCurrency} {Number(cat.planned_amount).toLocaleString()}
                         </Text>
                       </Pressable>
                     ))}

@@ -87,7 +87,7 @@ export default function ChatScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, refreshProfile } = useAuth();
   const { t } = useLanguage();
   const { isPremium } = useSubscription();
   const canPersist = !!user?.id;
@@ -236,6 +236,7 @@ export default function ChatScreen() {
           const results: string[] = [];
           for (const { action, params } of parsed.actions) {
             const result = await executeAkiliAction(user.id, action, params, { isPremium });
+            if (action === 'update_profile' && result.success) await refreshProfile();
             results.push(result.success ? `✓ ${result.message}` : `✕ ${result.error}`);
           }
           const resultText = results.join('\n');

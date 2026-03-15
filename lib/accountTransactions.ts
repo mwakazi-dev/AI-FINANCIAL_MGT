@@ -15,6 +15,7 @@ export interface AddTransactionInput {
   note?: string | null;
   transaction_date?: string;
   transfer_to_account_id?: string | null;
+  budget_category_id?: string | null;
 }
 
 /** All transactions where this account is the source (deposit/withdrawal/transfer out) */
@@ -57,6 +58,7 @@ export async function addAccountTransaction(
     note,
     transaction_date,
     transfer_to_account_id,
+    budget_category_id,
   } = input;
 
   if (amount <= 0) return { success: false, error: 'Amount must be positive' };
@@ -76,6 +78,7 @@ export async function addAccountTransaction(
       note: note ?? null,
       transaction_date: transaction_date ?? new Date().toISOString().slice(0, 10),
       transfer_to_account_id: type === 'transfer' ? transfer_to_account_id : null,
+      budget_category_id: budget_category_id ?? null,
     })
     .select('id')
     .single();
@@ -93,6 +96,12 @@ export async function addAccountTransaction(
     const { data: acc } = await supabase.from('bank_accounts').select('balance').eq('id', bank_account_id).single();
     const current = (acc as { balance: number } | null)?.balance ?? 0;
     await (supabase.from('bank_accounts') as any).update({ balance: Math.max(0, current - amount) }).eq('id', bank_account_id);
+    // If linked to budget category, increment spent_amount
+    if (budget_category_id) {
+      const { data: cat } = await supabase.from('budget_categories').select('spent_amount').eq('id', budget_category_id).single();
+      const currentSpent = (cat as { spent_amount: number } | null)?.spent_amount ?? 0;
+      await (supabase.from('budget_categories') as any).update({ spent_amount: currentSpent + amount }).eq('id', budget_category_id);
+    }
   } else if (type === 'transfer' && transfer_to_account_id) {
     const { data: src } = await supabase.from('bank_accounts').select('balance').eq('id', bank_account_id).single();
     const { data: dst } = await supabase.from('bank_accounts').select('balance').eq('id', transfer_to_account_id).single();
@@ -128,6 +137,14 @@ export async function deleteAccountTransaction(
     const { data: acc } = await supabase.from('bank_accounts').select('balance').eq('id', t.bank_account_id).single();
     const current = (acc as { balance: number } | null)?.balance ?? 0;
     await (supabase.from('bank_accounts') as any).update({ balance: current + t.amount }).eq('id', t.bank_account_id);
+    // If linked to budget category, decrement spent_amount
+    const catId = (t as { budget_category_id?: string | null }).budget_category_id;
+    if (catId) {
+      const { data: cat } = await supabase.from('budget_categories').select('spent_amount').eq('id', catId).single();
+      const currentSpent = (cat as { spent_amount: number } | null)?.spent_amount ?? 0;
+      const newSpent = Math.max(0, currentSpent - t.amount);
+      await (supabase.from('budget_categories') as any).update({ spent_amount: newSpent }).eq('id', catId);
+    }
   } else if (t.type === 'transfer' && t.transfer_to_account_id) {
     const { data: src } = await supabase.from('bank_accounts').select('balance').eq('id', t.bank_account_id).single();
     const { data: dst } = await supabase.from('bank_accounts').select('balance').eq('id', t.transfer_to_account_id).single();
