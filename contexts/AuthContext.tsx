@@ -8,6 +8,9 @@ type AuthContextType = {
   session: Session | null;
   profile: Profile | null;
   loading: boolean;
+  /** True when user landed from password-reset link; show in-app set-password form. */
+  pendingPasswordReset: boolean;
+  setPendingPasswordReset: (value: boolean) => void;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 };
@@ -19,6 +22,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [pendingPasswordReset, setPendingPasswordReset] = useState(false);
 
   const fetchProfile = useCallback(async (userId: string) => {
     const { data } = await supabase
@@ -75,7 +79,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, session, profile, loading, signOut, refreshProfile }}
+      value={{ user, session, profile, loading, pendingPasswordReset, setPendingPasswordReset, signOut, refreshProfile }}
     >
       {children}
     </AuthContext.Provider>

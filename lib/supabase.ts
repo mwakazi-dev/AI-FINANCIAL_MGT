@@ -6,6 +6,19 @@ import type { Database } from '@/types/database';
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
 
+/** For debugging: project ref from URL (e.g. xmryvjnvnfhsxmqdfuju). Empty if URL not set. */
+export function getSupabaseProjectRef(): string {
+  if (!supabaseUrl) return '';
+  try {
+    const u = new URL(supabaseUrl);
+    return u.hostname.split('.')[0] ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
 const storageAdapter = {
   getItem: async (key: string) => {
     try {

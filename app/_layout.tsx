@@ -10,6 +10,11 @@ import 'react-native-reanimated';
 import { useColorScheme } from '@/components/useColorScheme';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { LanguageProvider, useLanguage } from '@/contexts/LanguageContext';
+import {
+  isAuthCallbackUrl,
+  parseAuthResponseFromUrl,
+} from '@/lib/authRedirect';
+import { supabase } from '@/lib/supabase';
 import { SubscriptionProvider, useSubscription } from '@/contexts/SubscriptionContext';
 import { TourProvider, useTour } from '@/contexts/TourContext';
 import AuthScreen from '@/components/AuthScreen';
@@ -94,7 +99,7 @@ export default function RootLayout() {
 
 function RootLayoutNav() {
   const colorScheme = useColorScheme();
-  const { session, loading } = useAuth();
+  const { session, loading, pendingPasswordReset, setPendingPasswordReset } = useAuth();
   const router = useRouter();
   const { t } = useLanguage();
   const { refreshSubscription } = useSubscription();
@@ -107,21 +112,54 @@ function RootLayoutNav() {
     }
   }, [loading]);
 
+  const handleAuthCallback = useCallback(
+    async (url: string) => {
+      const params = parseAuthResponseFromUrl(url);
+      if (!params) return;
+      const { error } = await supabase.auth.setSession({
+        access_token: params.access_token,
+        refresh_token: params.refresh_token,
+      });
+      if (error) {
+        console.warn('Auth callback setSession error:', error.message);
+        return;
+      }
+      if (params.type === 'recovery') {
+        setPendingPasswordReset(true);
+      }
+    },
+    [setPendingPasswordReset]
+  );
+
   const handleDeepLink = useCallback(
     async (event: { url: string }) => {
-      const { path } = Linking.parse(event.url);
+      const url = event?.url ?? '';
+      if (isAuthCallbackUrl(url)) {
+        await handleAuthCallback(url);
+        return;
+      }
+      const { path } = Linking.parse(url);
       if (path === 'payment-complete') {
         await refreshSubscription();
         router.replace('/(tabs)');
       }
     },
-    [router, refreshSubscription]
+    [router, refreshSubscription, handleAuthCallback]
   );
 
   useEffect(() => {
     const sub = Linking.addEventListener('url', handleDeepLink);
     return () => sub.remove();
   }, [handleDeepLink]);
+
+  // Handle app opened from email link (cold start)
+  useEffect(() => {
+    Linking.getInitialURL().then((url) => {
+      if (url && isAuthCallbackUrl(url)) {
+        handleAuthCallback(url);
+      }
+    });
+  }, [handleAuthCallback]);
 
   useEffect(() => {
     if (!loading && session && !completed && tourEnabled) {
@@ -130,7 +168,7 @@ function RootLayoutNav() {
     }
   }, [loading, session, completed, tourEnabled, startTour]);
 
-  if (!loading && !session) {
+  if (!loading && (!session || pendingPasswordReset)) {
     return (
       <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
         <AuthScreen />
