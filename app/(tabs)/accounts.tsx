@@ -22,6 +22,17 @@ import {
 } from '@/lib/accountTransactions';
 import { checkAccountLimit, checkTransactionLimit } from '@/lib/subscription';
 import UpgradeModal from '@/components/UpgradeModal';
+import {
+  listRecurringForAccount,
+  createRecurringTransaction,
+  deleteRecurringTransaction,
+  suggestRecurringFromHistory,
+  type RecurringTransaction,
+  type RecurringTxInput,
+} from '@/lib/recurringTransactions';
+import { projectBalance } from '@/lib/balancePrediction';
+import { learnCategory, suggestCategoryForNote } from '@/lib/categoryLearning';
+import { pickReceiptImage, captureReceiptPhoto, extractReceiptData } from '@/lib/receiptCapture';
 
 const ACCOUNT_TYPES: { value: BankAccount['account_type']; label: string; emoji: string }[] = [
   { value: 'checking',   label: 'Checking',   emoji: '💳' },
@@ -58,6 +69,8 @@ export default function AccountsScreen() {
   const [balance, setBalance] = useState('');
   const [currency, setCurrency] = useState(profile?.currency ?? 'USD');
   const [accountColor, setAccountColor] = useState(ACCOUNT_COLORS[0]!);
+  const [nickname, setNickname] = useState('');
+  const [emoji, setEmoji] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Account detail (activity) modal
@@ -76,6 +89,10 @@ export default function AccountsScreen() {
   const [budgetCategoriesForTx, setBudgetCategoriesForTx] = useState<BudgetCategory[]>([]);
   const [savingTx, setSavingTx] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
+  const [recurringTx, setRecurringTx] = useState<RecurringTransaction[]>([]);
+  const [recurringSuggestions, setRecurringSuggestions] = useState<Awaited<ReturnType<typeof suggestRecurringFromHistory>>>([]);
+  const [balanceIn30Days, setBalanceIn30Days] = useState<number | null>(null);
+  const [extractingReceipt, setExtractingReceipt] = useState(false);
 
   const tourRef = useRef<View>(null);
   useTourTarget('accounts', tourRef as any);
@@ -162,14 +179,34 @@ export default function AccountsScreen() {
     });
   }, [selectedAccount?.id, user?.id, txType, txDate]);
 
+  const loadRecurring = useCallback(async () => {
+    if (!selectedAccount?.id || !user?.id) return;
+    const list = await listRecurringForAccount(user.id, selectedAccount.id);
+    setRecurringTx(list);
+    const suggestions = await suggestRecurringFromHistory(user.id, selectedAccount.id);
+    setRecurringSuggestions(suggestions);
+  }, [selectedAccount?.id, user?.id]);
+
+  const loadBalanceProjection = useCallback(async () => {
+    if (!selectedAccount?.id || !user?.id) return;
+    const proj = await projectBalance(user.id, selectedAccount.id, Number(selectedAccount.balance ?? 0), selectedAccount.currency ?? 'USD', 30);
+    const last = proj[proj.length - 1];
+    setBalanceIn30Days(last?.balance ?? null);
+  }, [selectedAccount?.id, selectedAccount?.balance, selectedAccount?.currency, user?.id]);
+
   useEffect(() => {
     if (selectedAccount) {
       loadTransactions();
       loadLinkedBudgets();
+      loadRecurring();
+      loadBalanceProjection();
     } else {
       setLinkedBudgets([]);
+      setRecurringTx([]);
+      setRecurringSuggestions([]);
+      setBalanceIn30Days(null);
     }
-  }, [selectedAccount, loadTransactions, loadLinkedBudgets]);
+  }, [selectedAccount, loadTransactions, loadLinkedBudgets, loadRecurring, loadBalanceProjection]);
 
   useEffect(() => {
     if (showTxForm && selectedAccount && txType === 'withdrawal') {
@@ -179,6 +216,81 @@ export default function AccountsScreen() {
       setTxBudgetCategoryId(null);
     }
   }, [showTxForm, selectedAccount?.id, txType, txDate, loadBudgetCategoriesForTx]);
+
+  // Category auto-suggest when note changes (withdrawal only)
+  useEffect(() => {
+    if (txType !== 'withdrawal' || !txNote.trim() || !user?.id) return;
+    const t = setTimeout(async () => {
+      const s = await suggestCategoryForNote(user.id, txNote.trim());
+      if (s && budgetCategoriesForTx.some((c) => c.id === s.budget_category_id)) {
+        setTxBudgetCategoryId(s.budget_category_id);
+      }
+    }, 500);
+    return () => clearTimeout(t);
+  }, [txNote, txType, user?.id, budgetCategoriesForTx.map((c) => c.id).join(',')]);
+
+  const handleReceiptCapture = async (fromCamera: boolean) => {
+    if (!selectedAccount || !user?.id) return;
+    setExtractingReceipt(true);
+    try {
+      const base64 = fromCamera ? await captureReceiptPhoto() : await pickReceiptImage();
+      if (!base64) {
+        setExtractingReceipt(false);
+        if (fromCamera) {
+          Alert.alert(
+            t('error'),
+            "Camera isn't available (e.g. on simulator). Use 'From library' to pick a receipt photo instead."
+          );
+        }
+        return;
+      }
+      const extracted = await extractReceiptData(base64, user.id);
+      setExtractingReceipt(false);
+      if (extracted) {
+        setTxType('withdrawal');
+        setTxAmount(String(extracted.amount));
+        setTxNote(extracted.note || extracted.merchant);
+        setTxDate(extracted.date ?? new Date().toISOString().slice(0, 10));
+        if (extracted.suggestedCategoryId) setTxBudgetCategoryId(extracted.suggestedCategoryId);
+        loadBudgetCategoriesForTx();
+      } else {
+        Alert.alert(t('error'), 'Could not extract receipt data. Add OpenAI API key or enter manually.');
+      }
+    } catch (e) {
+      setExtractingReceipt(false);
+      const msg = (e as Error).message ?? '';
+      if (msg.toLowerCase().includes('camera') || msg.toLowerCase().includes('simulator')) {
+        Alert.alert(
+          t('error'),
+          "Camera isn't available (e.g. on simulator). Use 'From library' to pick a receipt photo instead."
+        );
+      } else {
+        Alert.alert(t('error'), msg || 'Something went wrong. Try again or enter manually.');
+      }
+    }
+  };
+
+  const addRecurringFromSuggestion = async (s: Awaited<ReturnType<typeof suggestRecurringFromHistory>>[number]) => {
+    if (!selectedAccount || !user?.id) return;
+    const nextDue = new Date();
+    nextDue.setMonth(nextDue.getMonth() + 1);
+    nextDue.setDate(s.dayOfMonth ?? nextDue.getDate());
+    try {
+      await createRecurringTransaction(user.id, {
+        bank_account_id: selectedAccount.id,
+        type: s.type,
+        amount: s.amount,
+        note: s.note ?? null,
+        recurrence: s.recurrence,
+        day_of_month: s.dayOfMonth ?? null,
+        next_due_date: nextDue.toISOString().slice(0, 10),
+      });
+      listRecurringForAccount(user.id, selectedAccount.id).then(setRecurringTx);
+      setRecurringSuggestions((prev) => prev.filter((x) => x !== s));
+    } catch (e) {
+      Alert.alert(t('error'), (e as Error).message);
+    }
+  };
 
   const closeDetail = () => {
     setSelectedAccount(null);
@@ -194,14 +306,16 @@ export default function AccountsScreen() {
     }
     setEditingId(null); setName(''); setAccountType('checking');
     setBalance(''); setCurrency(profile?.currency ?? 'USD');
-    setAccountColor(ACCOUNT_COLORS[0]!); setShowForm(true);
+    setAccountColor(ACCOUNT_COLORS[0]!); setNickname(''); setEmoji(''); setShowForm(true);
   };
 
   const openEdit = (a: BankAccount) => {
+    const acc = a as BankAccount & { nickname?: string | null; emoji?: string | null };
     setEditingId(a.id); setName(a.name);
     setAccountType(a.account_type ?? 'checking');
     setBalance(String(a.balance)); setCurrency(a.currency);
-    setAccountColor(getAccountColor(a, 0)); setShowForm(true);
+    setAccountColor(getAccountColor(a, 0)); setNickname(acc.nickname ?? ''); setEmoji(acc.emoji ?? '');
+    setShowForm(true);
   };
 
   const closeForm = () => { setShowForm(false); setEditingId(null); };
@@ -216,7 +330,7 @@ export default function AccountsScreen() {
     await ensureSession(session);
     if (editingId) {
       const { error } = await (supabase.from('bank_accounts') as any)
-        .update({ name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD', color: accountColor })
+        .update({ name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD', color: accountColor, nickname: nickname.trim() || null, emoji: emoji.trim() || null })
         .eq('id', editingId).eq('user_id', user.id);
       if (error) Alert.alert(t('error'), error.message);
       else { closeForm(); loadAccounts(); }
@@ -228,7 +342,7 @@ export default function AccountsScreen() {
         return;
       }
       const { error } = await (supabase.from('bank_accounts') as any)
-        .insert({ user_id: user.id, name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD', color: accountColor });
+        .insert({ user_id: user.id, name: trimmedName, account_type: accountType, balance: numBalance, currency: currency.trim() || 'USD', color: accountColor, nickname: nickname.trim() || null, emoji: emoji.trim() || null });
       if (error) Alert.alert(t('error'), error.message);
       else { closeForm(); loadAccounts(); }
     }
@@ -276,11 +390,13 @@ export default function AccountsScreen() {
     });
     setSavingTx(false);
     if (result.success) {
+      if (txType === 'withdrawal' && txBudgetCategoryId && txNote.trim()) {
+        learnCategory(user.id, txNote.trim(), txBudgetCategoryId).catch(() => {});
+      }
       setShowTxForm(false);
       setTxAmount(''); setTxReference(''); setTxNote('');
       setTxDate(new Date().toISOString().slice(0, 10));
       setTxToAccountId(null);
-      setTxBudgetCategoryId(null);
       setTxBudgetCategoryId(null);
       const list = await loadAccounts();
       if (selectedAccount) {
@@ -366,9 +482,9 @@ export default function AccountsScreen() {
                 onPress={() => openDetail(a)}>
                 <View style={styles.accountCardTop}>
                   <View style={styles.accountCardLeft}>
-                    <Text style={styles.accountEmoji}>{typeInfo.emoji}</Text>
+                    <Text style={styles.accountEmoji}>{(a as BankAccount & { emoji?: string | null }).emoji || typeInfo.emoji}</Text>
                     <View style={styles.accountCardLeftText}>
-                      <Text style={styles.accountName} numberOfLines={1} ellipsizeMode="tail">{a.name}</Text>
+                      <Text style={styles.accountName} numberOfLines={1} ellipsizeMode="tail">{(a as BankAccount & { nickname?: string | null }).nickname || a.name}</Text>
                       <Text style={styles.accountTypeLabel}>{typeInfo.label}</Text>
                     </View>
                   </View>
@@ -407,6 +523,14 @@ export default function AccountsScreen() {
             <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
               placeholder="e.g. NCBA Savings" placeholderTextColor={colors.textSecondary}
               value={name} onChangeText={setName} />
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('accounts_nickname')}</Text>
+            <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder={t('accounts_nickname_hint')} placeholderTextColor={colors.textSecondary}
+              value={nickname} onChangeText={setNickname} />
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('accounts_emoji')}</Text>
+            <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              placeholder="e.g. 🏦 💰" placeholderTextColor={colors.textSecondary}
+              value={emoji} onChangeText={setEmoji} />
             <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('accounts_type')}</Text>
             <View style={styles.typeGrid}>
               {ACCOUNT_TYPES.map((acType) => {
@@ -474,6 +598,37 @@ export default function AccountsScreen() {
                   {selectedAccount?.currency} {Number(selectedAccount?.balance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </Text>
               </View>
+              {balanceIn30Days != null && (
+                <View style={[styles.detailBalanceCard, { backgroundColor: colors.tintMuted, borderColor: colors.tint, marginHorizontal: 20, marginTop: 8 }]}>
+                  <Text style={[styles.detailBalanceLabel, { color: colors.textSecondary }]}>{t('balance_in_days')?.replace('{days}', '30') ?? 'Expected balance in 30 days'}</Text>
+                  <Text style={[styles.detailBalanceAmount, { color: colors.tint }]}>
+                    {selectedAccount?.currency} {balanceIn30Days.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </Text>
+                </View>
+              )}
+              {recurringTx.length > 0 && (
+                <View style={[styles.linkedBudgetsWrap, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <Text style={[styles.linkedBudgetsLabel, { color: colors.textSecondary }]}>{t('recurring_title')}</Text>
+                  {recurringTx.map((r) => (
+                    <View key={r.id} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
+                      <Text style={[styles.linkedBudgetsNames, { color: colors.text }]} numberOfLines={1}>{r.note || r.type} · {selectedAccount?.currency} {r.amount.toLocaleString()} ({r.recurrence})</Text>
+                      <Pressable onPress={() => deleteRecurringTransaction(user!.id, r.id).then(() => loadRecurring())} hitSlop={8}>
+                        <Text style={{ color: colors.negative, fontSize: 12 }}>{t('delete')}</Text>
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              )}
+              {recurringSuggestions.length > 0 && (
+                <View style={[styles.linkedBudgetsWrap, { backgroundColor: colors.tintMuted + '40', borderColor: colors.tint }]}>
+                  <Text style={[styles.linkedBudgetsLabel, { color: colors.textSecondary }]}>{t('recurring_suggest')}</Text>
+                  {recurringSuggestions.slice(0, 3).map((s, i) => (
+                    <Pressable key={i} style={{ marginTop: 8, padding: 8, backgroundColor: colors.card, borderRadius: 8 }} onPress={() => addRecurringFromSuggestion(s)}>
+                      <Text style={[styles.linkedBudgetsNames, { color: colors.text }]}>{s.note || s.type} · {selectedAccount?.currency} {s.amount.toLocaleString()} ({s.recurrence}) · {s.count}x</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
               {linkedBudgets.length > 0 && (
                 <View style={[styles.linkedBudgetsWrap, { backgroundColor: colors.tintMuted, borderColor: colors.tint }]}>
                   <Text style={[styles.linkedBudgetsLabel, { color: colors.textSecondary }]}>{t('accounts_linked_budgets')}</Text>
@@ -538,6 +693,20 @@ export default function AccountsScreen() {
             </>
           ) : (
             <ScrollView contentContainerStyle={styles.txFormContent} keyboardShouldPersistTaps="handled">
+              <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
+                <Pressable
+                  style={[styles.recordTxBtn, { flex: 1, backgroundColor: colors.tintMuted }]}
+                  onPress={() => handleReceiptCapture(false)}
+                  disabled={extractingReceipt}>
+                  {extractingReceipt ? <ActivityIndicator size="small" color={colors.tint} /> : <Text style={[styles.recordTxBtnText, { color: colors.tint }]}>{t('receipt_from_library')}</Text>}
+                </Pressable>
+                <Pressable
+                  style={[styles.recordTxBtn, { flex: 1, backgroundColor: colors.tint }]}
+                  onPress={() => handleReceiptCapture(true)}
+                  disabled={extractingReceipt}>
+                  {extractingReceipt ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.recordTxBtnText}>{t('receipt_from_photo')}</Text>}
+                </Pressable>
+              </View>
               <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('tx_add_record')}</Text>
               <View style={styles.txTypeRow}>
                 {TX_TYPES.map((opt) => (

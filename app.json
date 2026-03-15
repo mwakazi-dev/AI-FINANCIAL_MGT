@@ -38,6 +38,10 @@
       "expo-router",
       "expo-sharing",
       [
+        "expo-image-picker",
+        { "photosPermission": "Allow Valmo to access your photos for receipt capture.", "cameraPermission": "Allow Valmo to use the camera for receipt capture." }
+      ],
+      [
         "expo-speech-recognition",
         {
           "microphonePermission": "Allow Valmo to use the microphone for voice input.",

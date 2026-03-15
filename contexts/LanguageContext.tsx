@@ -206,6 +206,17 @@ export const translations = {
     tx_empty:            'No transactions yet',
     tx_empty_hint:       'Record deposits & withdrawals to sync with real account',
     tx_to_account:       'To account',
+    accounts_nickname:    'Nickname',
+    accounts_emoji:       'Emoji',
+    accounts_nickname_hint: 'e.g. Emergency fund',
+    recurring_title:     'Recurring',
+    recurring_add:       'Add recurring',
+    recurring_empty:     'No recurring yet',
+    recurring_suggest:    'Suggest from history',
+    balance_in_days:     'Expected balance in {days} days',
+    receipt_capture:     'Scan receipt',
+    receipt_from_photo:  'From photo',
+    receipt_from_library: 'From library',
 
     // Invest
     invest_title:        'Investments',

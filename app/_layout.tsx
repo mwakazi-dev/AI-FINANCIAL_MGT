@@ -6,7 +6,10 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useCallback } from 'react';
-import { View, Text, ScrollView, Pressable, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, Pressable, StyleSheet, LogBox } from 'react-native';
+
+// Suppress "Camera not available on simulator" - we handle it gracefully in receipt capture
+LogBox.ignoreLogs(['Camera not available']);
 import 'react-native-reanimated';
 
 import { useColorScheme } from '@/components/useColorScheme';
