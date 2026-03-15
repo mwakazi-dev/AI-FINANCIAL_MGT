@@ -123,6 +123,58 @@ async function fetchFromYahoo(): Promise<StockQuote[]> {
   }
 }
 
+/** Fetch quotes for arbitrary symbols (e.g. user's portfolio holdings). Tries Finnhub then Yahoo. */
+export async function fetchQuotesForSymbols(symbols: string[]): Promise<StockQuote[]> {
+  const unique = [...new Set(symbols.map((s) => s.trim().toUpperCase()).filter(Boolean))];
+  if (unique.length === 0) return [];
+
+  if (FINNHUB_KEY) {
+    const BATCH = 8;
+    const results: StockQuote[] = [];
+    for (let i = 0; i < unique.length; i += BATCH) {
+      const batch = unique.slice(i, i + BATCH);
+      const settled = await Promise.allSettled(batch.map(finnhubQuote));
+      settled.forEach((r) => {
+        if (r.status === 'fulfilled' && r.value) results.push(r.value);
+      });
+    }
+    if (results.length > 0) return results;
+  }
+
+  try {
+    const url = `https://query1.finance.yahoo.com/v8/finance/spark?symbols=${unique.join(',')}&range=1d&interval=1d`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    const spark = json?.spark?.result ?? [];
+    return spark
+      .filter((r: { symbol?: string; response?: { meta?: { regularMarketPrice?: number; chartPreviousClose?: number } }[] }) => r?.response?.[0]?.meta?.regularMarketPrice)
+      .map((r: { symbol: string; response: { meta: { regularMarketPrice: number; chartPreviousClose: number } }[] }) => {
+        const meta = r.response[0].meta;
+        const price = meta.regularMarketPrice;
+        const prev = meta.chartPreviousClose ?? price;
+        const change = price - prev;
+        const changePct = prev ? (change / prev) * 100 : 0;
+        return {
+          symbol: r.symbol,
+          name: SYMBOL_NAMES[r.symbol] ?? r.symbol,
+          price,
+          change,
+          changePercent: changePct,
+          currency: 'USD',
+          previousClose: prev,
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
 /** Main entry point — tries Finnhub first, then Yahoo, then fallback */
 export async function fetchStockQuotes(): Promise<StockQuote[]> {
   // Primary: Finnhub (requires free API key)

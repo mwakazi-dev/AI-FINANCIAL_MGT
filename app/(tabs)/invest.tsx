@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   StyleSheet,
   ScrollView,
@@ -12,7 +12,10 @@ import {
   KeyboardAvoidingView,
   Platform,
   Keyboard,
+  Share,
 } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
@@ -20,6 +23,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 import { getInvestmentAdvice, type InvestmentAdvice } from '@/lib/ai';
 import { checkInvestAdviceLimit, recordInvestAdviceUsage } from '@/lib/subscription';
+import { fetchQuotesForSymbols, formatPrice, formatChange, type StockQuote } from '@/lib/stocks';
 import UpgradeModal from '@/components/UpgradeModal';
 import StockTicker from '@/components/StockTicker';
 import GrowthChart from '@/components/GrowthChart';
@@ -83,6 +87,8 @@ export default function InvestScreen() {
     asset_type: 'stock',
   });
   const [savingHolding, setSavingHolding] = useState(false);
+  const [holdingQuotes, setHoldingQuotes] = useState<Record<string, StockQuote>>({});
+  const [refreshingPrices, setRefreshingPrices] = useState(false);
 
   const [whatIfMonthly, setWhatIfMonthly] = useState('500');
   const [whatIfYears, setWhatIfYears] = useState('10');
@@ -95,8 +101,55 @@ export default function InvestScreen() {
   const [goal, setGoal] = useState('');
   const [updatingRisk, setUpdatingRisk] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
+  const [exporting, setExporting] = useState<string | null>(null);
 
   const risk = (profile?.risk_tolerance as RiskKey) ?? 'moderate';
+
+  const totalMarketValue = holdings.reduce((s, h) => {
+    const q = holdingQuotes[h.symbol];
+    return s + holdingMarketValue(h, q?.price);
+  }, 0);
+
+  const shareCsv = async (filename: string, csv: string) => {
+    setExporting(filename);
+    try {
+      const path = `${FileSystem.cacheDirectory}${filename}`;
+      await FileSystem.writeAsStringAsync(path, csv, { encoding: 'utf8' });
+      const canShare = await Sharing.isAvailableAsync();
+      if (canShare) {
+        await Sharing.shareAsync(path, { mimeType: 'text/csv', dialogTitle: t('reports_export') });
+      } else {
+        await Share.share({ message: csv, title: filename });
+      }
+    } catch (e) {
+      Alert.alert(t('error'), e instanceof Error ? e.message : 'Export failed');
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const exportPortfolio = async () => {
+    const header = 'Symbol,Quantity,Avg Cost,Cost Basis,Market Value,P&L %\n';
+    const rows = holdings.map((h) => {
+      const cost = holdingCostBasis(h);
+      const mv = holdingQuotes[h.symbol] ? holdingMarketValue(h, holdingQuotes[h.symbol].price) : cost;
+      const pnl = cost > 0 ? ((mv - cost) / cost) * 100 : 0;
+      return `${h.symbol},${h.quantity},${h.avg_cost},${cost.toFixed(2)},${mv.toFixed(2)},${pnl.toFixed(1)}%`;
+    }).join('\n');
+    await shareCsv(`portfolio_${new Date().toISOString().slice(0, 10)}.csv`, header + rows);
+  };
+
+  const exportWhatIf = async () => {
+    if (!whatIfResult) return;
+    const header = 'Scenario,Value\n';
+    const body = `Monthly,${whatIfMonthly}\nYears,${whatIfYears}\nReturn %,${whatIfReturn}\nInitial,${whatIfInitial}\n\nProjected Result,$${whatIfResult.finalValue.toLocaleString()}\nTotal Invested,$${whatIfResult.totalInvested.toLocaleString()}\nEst. Gain,$${whatIfResult.estimatedGain.toLocaleString()}`;
+    await shareCsv(`whatif_${new Date().toISOString().slice(0, 10)}.csv`, header + body.split('\n').map((r) => r.replace(',', ',')).join('\n'));
+  };
+
+  const usePortfolioValue = () => {
+    const val = Object.keys(holdingQuotes).length > 0 ? totalMarketValue : totalCostBasis;
+    setWhatIfInitial(String(Math.round(val)));
+  };
 
   const loadHoldings = async () => {
     if (!user?.id) return;
@@ -107,6 +160,25 @@ export default function InvestScreen() {
   useEffect(() => {
     loadHoldings();
   }, [user?.id]);
+
+  const fetchHoldingQuotes = useCallback(async () => {
+    if (holdings.length === 0) return;
+    setRefreshingPrices(true);
+    try {
+      const symbols = holdings.map((h) => h.symbol);
+      const quotes = await fetchQuotesForSymbols(symbols);
+      const map: Record<string, StockQuote> = {};
+      quotes.forEach((q) => { map[q.symbol] = q; });
+      setHoldingQuotes(map);
+    } finally {
+      setRefreshingPrices(false);
+    }
+  }, [holdings.map((h) => h.symbol).join(',')]);
+
+  useEffect(() => {
+    if (holdings.length === 0) setHoldingQuotes({});
+    else fetchHoldingQuotes();
+  }, [holdings.length, fetchHoldingQuotes]);
 
   const openAddHolding = () => {
     setEditingHolding(null);
@@ -250,38 +322,72 @@ export default function InvestScreen() {
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <View style={styles.cardRow}>
             <Text style={[styles.cardTitle, { color: colors.text }]}>{t('invest_portfolio')}</Text>
-            <Pressable onPress={openAddHolding} style={[styles.addBtn, { backgroundColor: colors.tint }]}>
-              <Text style={styles.addBtnText}>+ {t('invest_add_holding')}</Text>
-            </Pressable>
+            <View style={styles.cardRowActions}>
+              {holdings.length > 0 && (
+                <>
+                  <Pressable onPress={fetchHoldingQuotes} disabled={refreshingPrices} style={[styles.smallBtn, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                    {refreshingPrices ? <ActivityIndicator size="small" color={colors.tint} /> : <Text style={[styles.smallBtnText, { color: colors.tint }]}>↻</Text>}
+                  </Pressable>
+                  <Pressable onPress={exportPortfolio} disabled={!!exporting} style={[styles.smallBtn, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                    <Text style={[styles.smallBtnText, { color: colors.tint }]}>Export</Text>
+                  </Pressable>
+                </>
+              )}
+              <Pressable onPress={openAddHolding} style={[styles.addBtn, { backgroundColor: colors.tint }]}>
+                <Text style={styles.addBtnText}>+ {t('invest_add_holding')}</Text>
+              </Pressable>
+            </View>
           </View>
           {holdings.length === 0 ? (
             <Text style={[styles.emptyText, { color: colors.textSecondary }]}>{t('invest_portfolio_empty')}</Text>
           ) : (
             <>
               <View style={[styles.totalRow, { backgroundColor: colors.tintMuted }]}>
-                <Text style={[styles.totalLabel, { color: colors.textSecondary }]}>Total cost basis</Text>
+                <Text style={[styles.totalLabel, { color: colors.textSecondary }]}>Cost basis</Text>
                 <Text style={[styles.totalValue, { color: colors.tint }]}>
                   ${totalCostBasis.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </Text>
               </View>
-              {holdings.map((h) => (
-                <Pressable
-                  key={h.id}
-                  onPress={() => openEditHolding(h)}
-                  onLongPress={() => handleDeleteHolding(h)}
-                  style={[styles.holdingRow, { backgroundColor: colors.background, borderColor: colors.border }]}
-                >
-                  <View>
-                    <Text style={[styles.holdingSymbol, { color: colors.text }]}>{h.symbol}</Text>
-                    <Text style={[styles.holdingMeta, { color: colors.textSecondary }]}>
-                      {h.quantity} × ${h.avg_cost.toFixed(2)} · {h.asset_type}
-                    </Text>
-                  </View>
-                  <Text style={[styles.holdingValue, { color: colors.text }]}>
-                    ${holdingCostBasis(h).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+              {Object.keys(holdingQuotes).length > 0 && (
+                <View style={[styles.totalRow, { backgroundColor: colors.tintMuted, marginTop: 6 }]}>
+                  <Text style={[styles.totalLabel, { color: colors.textSecondary }]}>Market value</Text>
+                  <Text style={[styles.totalValue, { color: colors.text }]}>
+                    ${totalMarketValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </Text>
-                </Pressable>
-              ))}
+                </View>
+              )}
+              {holdings.map((h) => {
+                const q = holdingQuotes[h.symbol];
+                const cost = holdingCostBasis(h);
+                const mv = q ? holdingMarketValue(h, q.price) : cost;
+                const pnlPct = cost > 0 ? ((mv - cost) / cost) * 100 : 0;
+                return (
+                  <Pressable
+                    key={h.id}
+                    onPress={() => openEditHolding(h)}
+                    onLongPress={() => handleDeleteHolding(h)}
+                    style={[styles.holdingRow, { backgroundColor: colors.background, borderColor: colors.border }]}
+                  >
+                    <View>
+                      <Text style={[styles.holdingSymbol, { color: colors.text }]}>{h.symbol}</Text>
+                      <Text style={[styles.holdingMeta, { color: colors.textSecondary }]}>
+                        {h.quantity} × ${h.avg_cost.toFixed(2)} · {h.asset_type}
+                        {q && ` · ${formatChange(q.changePercent)}`}
+                      </Text>
+                    </View>
+                    <View style={styles.holdingRight}>
+                      <Text style={[styles.holdingValue, { color: colors.text }]}>
+                        ${mv.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      </Text>
+                      {q && cost > 0 && (
+                        <Text style={[styles.holdingPnl, { color: pnlPct >= 0 ? colors.positive : colors.negative }]}>
+                          {pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(1)}%
+                        </Text>
+                      )}
+                    </View>
+                  </Pressable>
+                );
+              })}
             </>
           )}
         </View>
@@ -327,14 +433,19 @@ export default function InvestScreen() {
           </View>
           <View style={styles.inputRow}>
             <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('invest_initial')}</Text>
-            <TextInput
-              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
-              placeholder="0"
-              placeholderTextColor={colors.textSecondary}
-              value={whatIfInitial}
-              onChangeText={setWhatIfInitial}
-              keyboardType="numeric"
-            />
+            <View style={styles.inputWithBtn}>
+              <TextInput
+                style={[styles.input, styles.inputFlex, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
+                placeholder="0"
+                placeholderTextColor={colors.textSecondary}
+                value={whatIfInitial}
+                onChangeText={setWhatIfInitial}
+                keyboardType="numeric"
+              />
+              <Pressable onPress={usePortfolioValue} style={[styles.smallBtn, { backgroundColor: colors.tintMuted, borderColor: colors.tint }]}>
+                <Text style={[styles.smallBtnText, { color: colors.tint }]}>Use portfolio</Text>
+              </Pressable>
+            </View>
           </View>
           {whatIfResult && (
             <View style={[styles.resultBox, { backgroundColor: colors.tintMuted }]}>
@@ -356,6 +467,9 @@ export default function InvestScreen() {
                   +${whatIfResult.estimatedGain.toLocaleString('en-US', { minimumFractionDigits: 0 })}
                 </Text>
               </View>
+              <Pressable onPress={exportWhatIf} disabled={!!exporting} style={[styles.smallBtn, { backgroundColor: colors.background, borderColor: colors.border, marginTop: 12, alignSelf: 'flex-start' }]}>
+                <Text style={[styles.smallBtnText, { color: colors.tint }]}>{exporting ? '…' : 'Export'}</Text>
+              </Pressable>
             </View>
           )}
         </View>
@@ -621,6 +735,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   cardRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  cardRowActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  smallBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
+  smallBtnText: { fontSize: 13, fontWeight: '600' },
   cardTitle: { fontSize: 18, fontWeight: '700', marginBottom: 4 },
   cardSubtitle: { fontSize: 14, lineHeight: 20, marginBottom: 12 },
 
@@ -648,7 +765,9 @@ const styles = StyleSheet.create({
   },
   holdingSymbol: { fontSize: 16, fontWeight: '700' },
   holdingMeta: { fontSize: 12, marginTop: 2 },
+  holdingRight: { alignItems: 'flex-end' },
   holdingValue: { fontSize: 15, fontWeight: '600' },
+  holdingPnl: { fontSize: 12, fontWeight: '600', marginTop: 2 },
 
   inputRow: { marginBottom: 10 },
   inputLabel: { fontSize: 13, marginBottom: 4 },
