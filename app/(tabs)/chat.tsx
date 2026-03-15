@@ -300,10 +300,13 @@ export default function ChatScreen() {
   useTourTarget('akili', tourRef as any);
 
   return (
-    <SafeAreaView ref={tourRef as any} style={[styles.safe, { backgroundColor: colors.background }]}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={0}>
-
+    <KeyboardAvoidingView
+      ref={tourRef as any}
+      style={{ flex: 1, backgroundColor: colors.background }}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'padding'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 60}
+    >
+      <SafeAreaView style={styles.safe}>
         {/* ── Header ── */}
         <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.border }]}>
           <View style={styles.headerLeft}>
@@ -482,9 +485,9 @@ export default function ChatScreen() {
               : <Text style={styles.sendBtnText}>↑</Text>}
           </Pressable>
         </View>
-      </KeyboardAvoidingView>
+      </SafeAreaView>
       <UpgradeModal visible={showUpgrade} onClose={() => setShowUpgrade(false)} />
-    </SafeAreaView>
+    </KeyboardAvoidingView>
   );
 }
 
