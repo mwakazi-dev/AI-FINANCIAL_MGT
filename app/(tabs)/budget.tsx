@@ -31,6 +31,13 @@ export default function BudgetScreen() {
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [showAccountPicker, setShowAccountPicker] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
+  const [showEditBudget, setShowEditBudget] = useState(false);
+  const [editBudgetName, setEditBudgetName] = useState('');
+  const [editBudgetAmount, setEditBudgetAmount] = useState('');
+  const [editBudgetPeriod, setEditBudgetPeriod] = useState<'monthly' | 'weekly'>('monthly');
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [editCatName, setEditCatName] = useState('');
+  const [editCatAmount, setEditCatAmount] = useState('');
   const [prevMonthSavings, setPrevMonthSavings] = useState<{ planned: number; spent: number; name: string } | null>(null);
 
   const { t } = useLanguage();
@@ -122,6 +129,59 @@ export default function BudgetScreen() {
     }
   };
 
+  const openEditBudget = () => {
+    if (!selectedBudget) return;
+    setEditBudgetName(selectedBudget.name);
+    setEditBudgetAmount(String(selectedBudget.total_amount));
+    setEditBudgetPeriod(selectedBudget.period ?? 'monthly');
+    setShowEditBudget(true);
+  };
+
+  const updateBudget = async () => {
+    if (!selectedBudgetId || !user?.id) return;
+    const amount = parseFloat(editBudgetAmount);
+    if (!editBudgetName.trim()) return;
+    if (isNaN(amount) || amount < 0) return;
+    const { error } = await (supabase.from('budgets') as any)
+      .update({ name: editBudgetName.trim(), total_amount: amount, period: editBudgetPeriod, updated_at: new Date().toISOString() })
+      .eq('id', selectedBudgetId).eq('user_id', user.id);
+    if (error) Alert.alert(t('error'), error.message);
+    else { setShowEditBudget(false); loadBudgets(); }
+  };
+
+  const openEditCategory = (cat: BudgetCategory) => {
+    setEditingCategoryId(cat.id);
+    setEditCatName(cat.name);
+    setEditCatAmount(String(cat.planned_amount));
+  };
+
+  const updateCategory = async () => {
+    if (!editingCategoryId) return;
+    const amount = parseFloat(editCatAmount);
+    if (!editCatName.trim()) return;
+    if (isNaN(amount) || amount < 0) return;
+    const { error } = await (supabase.from('budget_categories') as any)
+      .update({ name: editCatName.trim(), planned_amount: amount, updated_at: new Date().toISOString() })
+      .eq('id', editingCategoryId);
+    if (error) Alert.alert(t('error'), error.message);
+    else { setEditingCategoryId(null); loadCategories(); }
+  };
+
+  const deleteCategory = (cat: BudgetCategory) => {
+    Alert.alert(
+      t('budget_cat_delete_title') ?? 'Delete category',
+      t('budget_cat_delete_message') ?? `Delete "${cat.name}"? Spent amount (${currency} ${Number(cat.spent_amount).toLocaleString()}) will be removed from tracking.`,
+      [
+        { text: t('cancel') ?? 'Cancel', style: 'cancel' },
+        { text: t('delete') ?? 'Delete', style: 'destructive', onPress: async () => {
+          const { error } = await (supabase.from('budget_categories') as any).delete().eq('id', cat.id);
+          if (error) Alert.alert(t('error'), error.message);
+          else { setEditingCategoryId(null); loadCategories(); loadBudgets(); }
+        }},
+      ]
+    );
+  };
+
   const createBudget = async () => {
     if (!user?.id) return;
     const limit = await checkBudgetLimit(user.id);
@@ -130,13 +190,29 @@ export default function BudgetScreen() {
       return;
     }
     const start = new Date();
+    const startStr = start.toISOString().slice(0, 10);
     const end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
+    const endStr = end.toISOString().slice(0, 10);
+
+    // Prevent duplicate budget for same month
+    const alreadyExists = budgets.some(
+      (b) => b.start_date === startStr || (b.start_date && b.end_date && b.start_date <= startStr && b.end_date >= startStr)
+    );
+    if (alreadyExists) {
+      Alert.alert(
+        t('budget_duplicate_title') ?? 'Budget exists',
+        t('budget_duplicate_message') ?? 'You already have a budget for this month. Use the tabs above to switch between budgets, or add categories to the current one.',
+        [{ text: 'OK' }]
+      );
+      return;
+    }
+
     const { error } = await (supabase.from('budgets') as any).insert({
       user_id: user.id,
       name: `${start.toLocaleString('default', { month: 'long', year: 'numeric' })} Budget`,
       period: 'monthly', total_amount: income || 0,
-      start_date: start.toISOString().slice(0, 10),
-      end_date: end.toISOString().slice(0, 10),
+      start_date: startStr,
+      end_date: endStr,
     });
     if (error) Alert.alert('Error', error.message);
     else loadBudgets();
@@ -209,7 +285,12 @@ export default function BudgetScreen() {
               <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.summaryTop}>
                   <View style={styles.summaryLeft}>
-                    <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>{t('budget_total')}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>{t('budget_total')}</Text>
+                      <Pressable onPress={openEditBudget} hitSlop={8} style={[styles.editIconBtn, { backgroundColor: colors.tint + '20' }]}>
+                        <Text style={{ fontSize: 14 }}>✏️</Text>
+                      </Pressable>
+                    </View>
                     <Text style={[styles.summaryTotal, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
                       {currency} {Number(selectedBudget.total_amount).toLocaleString()}
                     </Text>
@@ -297,6 +378,56 @@ export default function BudgetScreen() {
                 </SafeAreaView>
               </Modal>
 
+              {/* Edit budget modal */}
+              <Modal visible={showEditBudget} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowEditBudget(false)}>
+                <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
+                  <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
+                    <Text style={[styles.pickerTitle, { color: colors.text }]}>{t('budget_edit') ?? 'Edit budget'}</Text>
+                    <Pressable onPress={() => setShowEditBudget(false)}>
+                      <Text style={[styles.pickerDone, { color: colors.tint }]}>{t('done')}</Text>
+                    </Pressable>
+                  </View>
+                  <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20 }} keyboardShouldPersistTaps="handled">
+                    <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>{t('budget_name')}</Text>
+                    <TextInput
+                      style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card, marginBottom: 16 }]}
+                      placeholder={t('budget_name')}
+                      placeholderTextColor={colors.textSecondary}
+                      value={editBudgetName}
+                      onChangeText={setEditBudgetName}
+                    />
+                    <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>{t('budget_amount')}</Text>
+                    <TextInput
+                      style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card, marginBottom: 16 }]}
+                      placeholder={`${currency} 0`}
+                      placeholderTextColor={colors.textSecondary}
+                      value={editBudgetAmount}
+                      onChangeText={setEditBudgetAmount}
+                      keyboardType="decimal-pad"
+                    />
+                    <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>{t('budget_period')}</Text>
+                    <View style={{ flexDirection: 'row', gap: 10, marginBottom: 24 }}>
+                      {(['monthly', 'weekly'] as const).map((p) => (
+                        <Pressable
+                          key={p}
+                          style={[
+                            styles.periodChip,
+                            { backgroundColor: editBudgetPeriod === p ? colors.tint : colors.card, borderColor: editBudgetPeriod === p ? colors.tint : colors.border },
+                          ]}
+                          onPress={() => setEditBudgetPeriod(p)}>
+                          <Text style={{ color: editBudgetPeriod === p ? '#fff' : colors.text, fontWeight: '600' }}>
+                            {p === 'monthly' ? t('budget_monthly') : t('budget_weekly')}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={updateBudget}>
+                      <Text style={styles.primaryBtnText}>{t('budget_save') ?? 'Save'}</Text>
+                    </Pressable>
+                  </ScrollView>
+                </SafeAreaView>
+              </Modal>
+
               {/* Categories */}
               <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.sectionHeader}>
@@ -337,30 +468,69 @@ export default function BudgetScreen() {
                   categories.map((c) => {
                     const pct = c.planned_amount > 0 ? Math.min(c.spent_amount / c.planned_amount, 1) : 0;
                     const barColor = pct > 0.9 ? colors.negative : pct > 0.7 ? colors.warning : colors.tint;
+                    const isEditing = editingCategoryId === c.id;
                     return (
                       <View key={c.id} style={[styles.catRow, { borderBottomColor: colors.border }]}>
-                        <View style={styles.catTop}>
-                          <View style={styles.catNameWrap}>
-                            <Text style={[styles.catName, { color: colors.text }]} numberOfLines={2} ellipsizeMode="tail">
-                              {c.name}
-                            </Text>
+                        {isEditing ? (
+                          <View style={[styles.addCatForm, { marginBottom: 12 }]}>
+                            <TextInput
+                              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+                              placeholder={t('budget_cat_name')}
+                              placeholderTextColor={colors.textSecondary}
+                              value={editCatName}
+                              onChangeText={setEditCatName}
+                            />
+                            <TextInput
+                              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+                              placeholder={`${t('budget_cat_amount')} (${currency})`}
+                              placeholderTextColor={colors.textSecondary}
+                              value={editCatAmount}
+                              onChangeText={setEditCatAmount}
+                              keyboardType="decimal-pad"
+                            />
+                            <View style={{ flexDirection: 'row', gap: 10 }}>
+                              <Pressable style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.tint }]} onPress={updateCategory}>
+                                <Text style={styles.primaryBtnText}>{t('budget_save') ?? 'Save'}</Text>
+                              </Pressable>
+                              <Pressable style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.negative }]} onPress={() => deleteCategory(c)}>
+                                <Text style={styles.primaryBtnText}>{t('delete')}</Text>
+                              </Pressable>
+                              <Pressable style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.textSecondary }]} onPress={() => setEditingCategoryId(null)}>
+                                <Text style={styles.primaryBtnText}>{t('cancel')}</Text>
+                              </Pressable>
+                            </View>
                           </View>
-                          <Text style={[styles.catAmounts, { color: colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
-                            <Text style={{ color: colors.text, fontWeight: '600' }}>
-                              {currency} {Number(c.spent_amount).toLocaleString()}
+                        ) : (
+                          <>
+                            <View style={styles.catTop}>
+                              <Pressable onPress={() => openEditCategory(c)} style={styles.catNameWrap}>
+                                <Text style={[styles.catName, { color: colors.text }]} numberOfLines={2} ellipsizeMode="tail">
+                                  {c.name}
+                                </Text>
+                              </Pressable>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                <Text style={[styles.catAmounts, { color: colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
+                                  <Text style={{ color: colors.text, fontWeight: '600' }}>
+                                    {currency} {Number(c.spent_amount).toLocaleString()}
+                                  </Text>
+                                  {' / '}{currency} {Number(c.planned_amount).toLocaleString()}
+                                </Text>
+                                <Pressable onPress={() => openEditCategory(c)} hitSlop={8}>
+                                  <Text style={{ fontSize: 14 }}>✏️</Text>
+                                </Pressable>
+                              </View>
+                            </View>
+                            <View style={[styles.progressTrack, { backgroundColor: colors.border, marginTop: 8 }]}>
+                              <View style={[styles.progressFill, {
+                                width: `${pct * 100}%` as any,
+                                backgroundColor: barColor,
+                              }]} />
+                            </View>
+                            <Text style={[styles.catPct, { color: colors.textSecondary }]}>
+                              {(pct * 100).toFixed(0)}%
                             </Text>
-                            {' / '}{currency} {Number(c.planned_amount).toLocaleString()}
-                          </Text>
-                        </View>
-                        <View style={[styles.progressTrack, { backgroundColor: colors.border, marginTop: 8 }]}>
-                          <View style={[styles.progressFill, {
-                            width: `${pct * 100}%` as any,
-                            backgroundColor: barColor,
-                          }]} />
-                        </View>
-                        <Text style={[styles.catPct, { color: colors.textSecondary }]}>
-                          {(pct * 100).toFixed(0)}%
-                        </Text>
+                          </>
+                        )}
                       </View>
                     );
                   })
@@ -436,7 +606,14 @@ const styles = StyleSheet.create({
   summaryTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16, gap: 12 },
   summaryLeft: { flex: 1, minWidth: 0 },
   summaryLabel: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
+  editIconBtn: { padding: 6, borderRadius: 8 },
+  periodChip: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
   summaryTotal: { fontSize: 22, fontWeight: '800', maxWidth: '100%' },
+  editIconBtn: { padding: 6, borderRadius: 8 },
+  periodChip: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
+  labelText: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
+  editIconBtn: { padding: 6, borderRadius: 8 },
+  periodChip: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
   summaryRight: { flexDirection: 'row', gap: 12, flexShrink: 1, minWidth: 0, justifyContent: 'flex-end' },
   summaryStatItem: { alignItems: 'flex-end', minWidth: 0, maxWidth: '50%' },
   summaryStatVal: { fontSize: 14, fontWeight: '700' },
@@ -478,6 +655,9 @@ const styles = StyleSheet.create({
   pickerRowSub: { fontSize: 13, marginLeft: 8 },
   pickerCheck: { fontSize: 18, fontWeight: '700' },
 
+  editIconBtn: { padding: 6, borderRadius: 8 },
+  periodChip: { flex: 1, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 12, borderWidth: 1, alignItems: 'center' },
+
   section: { marginHorizontal: 20, borderRadius: 20, borderWidth: 1, padding: 20, marginBottom: 16, overflow: 'hidden' },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
   sectionTitle: { fontSize: 17, fontWeight: '700', flex: 1, minWidth: 0 },
@@ -499,6 +679,9 @@ const styles = StyleSheet.create({
   catName: { fontSize: 15, fontWeight: '600' },
   catAmounts: { fontSize: 12, flexShrink: 0, maxWidth: '48%' },
   catPct: { fontSize: 11, marginTop: 4, textAlign: 'right' },
+
+  editIconBtn: { padding: 6, borderRadius: 8 },
+  periodChip: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
 
   insightSummary: { fontSize: 14, lineHeight: 22, marginBottom: 12 },
   riskBadge: { borderRadius: 10, padding: 10, marginBottom: 12 },
