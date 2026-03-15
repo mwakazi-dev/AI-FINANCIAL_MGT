@@ -77,6 +77,22 @@ export async function deleteWidget(widgetId: string): Promise<boolean> {
 }
 
 /**
+ * Reorder widgets by updating order_index. widgetIds should be in desired order.
+ */
+export async function reorderWidgets(userId: string, widgetIds: string[]): Promise<boolean> {
+  if (widgetIds.length === 0) return true;
+  const updates = widgetIds.map((id, i) => ({
+    id,
+    order_index: i,
+  }));
+  const promises = updates.map(({ id, order_index }) =>
+    supabase.from('dashboard_widgets').update({ order_index }).eq('id', id).eq('user_id', userId)
+  );
+  const results = await Promise.all(promises);
+  return results.every((r) => !r.error);
+}
+
+/**
  * Parse user message for "add widget" intent. Returns kind + config if matched.
  */
 export function parseAddWidgetIntent(message: string): { kind: WidgetKind; config: WidgetConfig[WidgetKind] } | null {
@@ -105,6 +121,8 @@ export function parseAddWidgetIntent(message: string): { kind: WidgetKind; confi
     if (lower.includes('budget')) return { kind: 'budget_progress', config: {} };
     if (lower.includes('income') || lower.includes('expense')) return { kind: 'income_vs_expense', config: {} };
     if (lower.includes('transaction')) return { kind: 'recent_transactions', config: { limit: 10 } };
+    // "Add another widget" / "Add dashboard widget" — default to recent_transactions (bypasses AI, avoids history influence)
+    return { kind: 'recent_transactions', config: { limit: 10 } };
   }
   return null;
 }

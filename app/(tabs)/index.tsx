@@ -1,12 +1,16 @@
 import { useRouter, useFocusEffect } from 'expo-router';
 import React, { useCallback, useRef, useState } from 'react';
-import { StyleSheet, ScrollView, Pressable, View, Text, ActivityIndicator } from 'react-native';
+import { StyleSheet, Pressable, View, Text } from 'react-native';
+import DraggableFlatList, {
+  ScaleDecorator,
+  type RenderItemParams,
+} from 'react-native-draggable-flatlist';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useTourTarget } from '@/contexts/TourContext';
-import { listWidgets, deleteWidget } from '@/lib/dashboard';
+import { listWidgets, deleteWidget, reorderWidgets } from '@/lib/dashboard';
 import { getHomeInsights, type HomeInsightsData } from '@/lib/homeInsights';
 import { useSubscription } from '@/contexts/SubscriptionContext';
 import { supabase } from '@/lib/supabase';
@@ -80,12 +84,8 @@ export default function HomeScreen() {
   useTourTarget('home', heroRef as any);
   useTourTarget('settings', avatarRef as any);
 
-  return (
-    <ScrollView
-      style={[styles.scroll, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}>
-
+  const renderListHeader = () => (
+    <>
       {/* ── Header ── */}
       <View style={styles.headerRow}>
         <View>
@@ -203,7 +203,7 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
-      {widgets.length === 0 ? (
+      {widgets.length === 0 && (
         <Pressable
           style={[styles.emptyWidgetCard, { backgroundColor: colors.card, borderColor: colors.border }]}
           onPress={() => router.push('/(tabs)/chat')}>
@@ -213,20 +213,50 @@ export default function HomeScreen() {
             {t('home_dashboard_hint')}
           </Text>
         </Pressable>
-      ) : (
-        widgets.map((w) => (
+      )}
+    </>
+  );
+
+  const renderWidgetItem = useCallback(
+    ({ item, drag }: RenderItemParams<DashboardWidget>) => (
+      <ScaleDecorator>
+        <Pressable
+          onLongPress={drag}
+          style={styles.widgetRow}
+          delayLongPress={200}>
           <DashboardWidgetRenderer
-            key={w.id}
-            widget={w}
+            widget={item}
             userId={user!.id}
             colors={colors}
             currency={currency}
             monthlyIncome={monthlyIncome}
             onRemove={handleRemoveWidget}
           />
-        ))
-      )}
-    </ScrollView>
+        </Pressable>
+      </ScaleDecorator>
+    ),
+    [user?.id, colors, currency, monthlyIncome, handleRemoveWidget]
+  );
+
+  const handleDragEnd = useCallback(
+    async ({ data }: { data: DashboardWidget[] }) => {
+      setWidgets(data);
+      if (user?.id) await reorderWidgets(user.id, data.map((w) => w.id));
+    },
+    [user?.id]
+  );
+
+  return (
+    <DraggableFlatList
+      data={widgets}
+      keyExtractor={(w) => w.id}
+      renderItem={renderWidgetItem}
+      ListHeaderComponent={renderListHeader}
+      onDragEnd={handleDragEnd}
+      activationDistance={10}
+      containerStyle={[styles.scroll, { backgroundColor: colors.background }]}
+      contentContainerStyle={styles.content}
+    />
   );
 }
 
@@ -344,6 +374,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     marginBottom: 12,
   },
+  widgetRow: { paddingHorizontal: 20, marginBottom: 12 },
   addWidgetLink: { fontSize: 14, fontWeight: '600' },
 
   emptyWidgetCard: {

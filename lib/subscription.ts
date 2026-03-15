@@ -42,12 +42,12 @@ export async function getSubscriptionStatus(userId: string): Promise<Subscriptio
     subscription_expires_at: string | null;
     subscription_interval: string | null;
   } | null;
-  const tier = row?.subscription_tier === 'premium' ? 'premium' : 'free';
+  const tier = row?.subscription_tier?.toLowerCase() === 'premium' ? 'premium' : 'free';
   const expiresAt = row?.subscription_expires_at ?? null;
   const isExpired = expiresAt && new Date(expiresAt) < new Date();
-  const rawInterval = row?.subscription_interval;
+  const rawInterval = (row?.subscription_interval ?? '').toString().toLowerCase();
   const interval: SubscriptionInterval =
-    rawInterval === 'monthly' ? 'monthly' : rawInterval === 'annually' ? 'annually' : null;
+    rawInterval === 'monthly' ? 'monthly' : ['annually', 'annual', 'yearly'].includes(rawInterval) ? 'annually' : null;
   return {
     tier: tier === 'premium' && !isExpired ? 'premium' : 'free',
     interval: tier === 'premium' && !isExpired ? interval : null,

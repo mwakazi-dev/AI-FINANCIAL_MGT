@@ -293,10 +293,21 @@ export async function executeAkiliAction(
       case 'add_widget': {
         const p = params as AkiliParams['add_widget'];
         const kind = p?.kind ?? 'recent_transactions';
-        if (!isPremium) {
-          const limit = await checkWidgetLimit(userId);
-          if (!limit.allowed) return { success: false, message: '', error: 'Free plan allows one widget. Upgrade for more.' };
+        const limit = await checkWidgetLimit(userId);
+        // Premium from context, or fetch profile directly (avoids DB/RLS/timing issues)
+        let allowed = limit.allowed || isPremium;
+        if (!allowed) {
+          const { data: prof } = await (supabase as any).from('profiles').select('subscription_tier, subscription_expires_at, subscription_interval').eq('id', userId).maybeSingle();
+          const row = prof as { subscription_tier?: string; subscription_expires_at?: string | null; subscription_interval?: string | null } | null;
+          const tier = (row?.subscription_tier ?? '').toString().toLowerCase();
+          const interval = (row?.subscription_interval ?? '').toString().toLowerCase();
+          const exp = row?.subscription_expires_at;
+          const notExpired = !exp || new Date(exp) > new Date();
+          // Treat as premium if tier is premium, or if they have a paid interval (some webhooks set interval but not tier)
+          const hasPaidInterval = ['monthly', 'annually', 'annual', 'yearly'].includes(interval);
+          if ((tier === 'premium' || hasPaidInterval) && notExpired) allowed = true;
         }
+        if (!allowed) return { success: false, message: '', error: 'You have reached the limit for dashboard widgets on your current plan. To add more widgets, you can upgrade to a Premium monthly or Premium yearly subscription.' };
         const widget = await createWidget(userId, kind, (p?.config as any) ?? {});
         if (!widget) return { success: false, message: '', error: 'Widget already exists or failed to create.' };
         return { success: true, message: `Added "${kind.replace(/_/g, ' ')}" widget to your dashboard.` };

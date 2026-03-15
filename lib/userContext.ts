@@ -146,7 +146,7 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
         currency: profileRow.currency,
         country: profileRow.country ?? null,
         risk_tolerance: profileRow.risk_tolerance,
-        subscription_tier: profileRow.subscription_tier === 'premium' ? 'premium' : 'free',
+        subscription_tier: (profileRow.subscription_tier?.toLowerCase() === 'premium' || ['monthly', 'annually', 'annual', 'yearly'].includes((profileRow.subscription_interval ?? '').toString().toLowerCase())) ? 'premium' : 'free',
         subscription_interval: profileRow.subscription_interval ?? null,
       }
     : null;

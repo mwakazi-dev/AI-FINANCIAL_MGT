@@ -4,7 +4,7 @@
 import React, {
   useCallback, useEffect, useRef, useState,
 } from 'react';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import {
   StyleSheet, ScrollView, TextInput, Pressable,
   KeyboardAvoidingView, Platform, ActivityIndicator,
@@ -18,7 +18,7 @@ import { useTourTarget } from '@/contexts/TourContext';
 import { supabase } from '@/lib/supabase';
 import { sendChatMessage } from '@/lib/ai';
 import { parseAddWidgetIntent, createWidget, getWidgetTitle } from '@/lib/dashboard';
-import { checkAiMessageLimit, checkWidgetLimit } from '@/lib/subscription';
+import { checkAiMessageLimit, checkWidgetLimit, getSubscriptionStatus } from '@/lib/subscription';
 import UpgradeModal from '@/components/UpgradeModal';
 import { buildFinancialContext, handleLocalQuery } from '@/lib/userContext';
 import { parseAllAkiliActions, executeAkiliAction } from '@/lib/akiliTools';
@@ -89,8 +89,12 @@ export default function ChatScreen() {
   const router = useRouter();
   const { user, refreshProfile } = useAuth();
   const { t } = useLanguage();
-  const { isPremium } = useSubscription();
+  const { isPremium, refreshSubscription } = useSubscription();
   const canPersist = !!user?.id;
+
+  useFocusEffect(useCallback(() => {
+    refreshSubscription();
+  }, [refreshSubscription]));
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
@@ -158,7 +162,8 @@ export default function ChatScreen() {
     const widgetIntent = canPersist && user?.id ? parseAddWidgetIntent(text) : null;
     if (widgetIntent && user?.id) {
       const wLimit = await checkWidgetLimit(user.id);
-      if (!wLimit.allowed) {
+      const { tier } = await getSubscriptionStatus(user.id);
+      if (!wLimit.allowed && tier !== 'premium') {
         setShowUpgrade(true);
         return;
       }
@@ -222,9 +227,10 @@ export default function ChatScreen() {
       } else {
         let localAnswer: string | null = null;
         let systemPrompt: string | undefined;
+        let ctx: Awaited<ReturnType<typeof buildFinancialContext>> | null = null;
         if (canPersist && user?.id) {
           try {
-            const ctx = await buildFinancialContext(user.id);
+            ctx = await buildFinancialContext(user.id);
             systemPrompt = ctx.systemPrompt;
             localAnswer = handleLocalQuery(text, ctx.data);
           } catch { /* ignore */ }
@@ -234,8 +240,9 @@ export default function ChatScreen() {
         const parsed = parseAllAkiliActions(reply);
         if (parsed.actions.length > 0 && user?.id) {
           const results: string[] = [];
+          const profileIsPremium = ctx?.data?.profile?.subscription_tier === 'premium';
           for (const { action, params } of parsed.actions) {
-            const result = await executeAkiliAction(user.id, action, params, { isPremium });
+            const result = await executeAkiliAction(user.id, action, params, { isPremium: isPremium || profileIsPremium });
             if (action === 'update_profile' && result.success) await refreshProfile();
             results.push(result.success ? `✓ ${result.message}` : `✕ ${result.error}`);
           }

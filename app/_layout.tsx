@@ -1,6 +1,8 @@
+import 'react-native-gesture-handler';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import { useFonts } from 'expo-font';
 import { Stack, useRouter, type ErrorBoundaryProps } from 'expo-router';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useCallback } from 'react';
@@ -86,6 +88,7 @@ export default function RootLayout() {
   }
 
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <LanguageProvider>
       <AppThemeProvider>
         <AuthProvider>
@@ -97,6 +100,7 @@ export default function RootLayout() {
         </AuthProvider>
       </AppThemeProvider>
     </LanguageProvider>
+    </GestureHandlerRootView>
   );
 }
 
@@ -180,13 +184,15 @@ function RootLayoutNav() {
   }
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <Stack>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="modal" options={{ title: t('settings'), presentation: 'modal' }} />
         <Stack.Screen name="terms" options={{ headerShown: false }} />
-      </Stack>
-      {session && <TourOverlay />}
-    </ThemeProvider>
+        </Stack>
+        {session && <TourOverlay />}
+      </ThemeProvider>
+    </GestureHandlerRootView>
   );
 }
