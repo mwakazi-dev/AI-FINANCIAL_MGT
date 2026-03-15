@@ -12,6 +12,7 @@ import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
+import { BLOG_TAGS, type BlogTag } from '@/lib/blogs';
 import type { BlogPost } from '@/types/database';
 
 export default function EditBlogPostScreen() {
@@ -23,6 +24,7 @@ export default function EditBlogPostScreen() {
   const { t } = useLanguage();
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [selectedTags, setSelectedTags] = useState<BlogTag[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notFound, setNotFound] = useState(false);
@@ -31,14 +33,21 @@ export default function EditBlogPostScreen() {
     if (!id) { setNotFound(true); setLoading(false); return; }
     const { data, error } = await (supabase as any).from('blog_posts').select('*').eq('id', id).single();
     if (error || !data) { setNotFound(true); setLoading(false); return; }
-    const p = data as BlogPost;
+    const p = data as BlogPost & { tags?: string[] | null };
     if (p.user_id !== user?.id) { setNotFound(true); setLoading(false); return; }
     setTitle(p.title);
     setContent(p.content);
+    setSelectedTags(Array.isArray(p.tags) ? p.tags as BlogTag[] : []);
     setLoading(false);
   }, [id, user?.id]);
 
   useEffect(() => { load(); }, [load]);
+
+  const toggleTag = (tag: BlogTag) => {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
 
   const submit = async () => {
     if (!id || !user?.id || !title.trim() || !content.trim()) return;
@@ -46,7 +55,12 @@ export default function EditBlogPostScreen() {
     try {
       const { error } = await (supabase as any)
         .from('blog_posts')
-        .update({ title: title.trim(), content: content.trim(), updated_at: new Date().toISOString() })
+        .update({
+          title: title.trim(),
+          content: content.trim(),
+          tags: selectedTags.length > 0 ? selectedTags : null,
+          updated_at: new Date().toISOString(),
+        })
         .eq('id', id)
         .eq('user_id', user.id);
       if (error) throw error;

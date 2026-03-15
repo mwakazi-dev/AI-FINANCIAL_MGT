@@ -1,10 +1,11 @@
 /**
- * Finance Blogs: external finance news (GNews API) + community posts.
+ * Finance Blogs: external finance news (GNews) + community posts.
+ * Search, tags, likes, bookmarks, personalized feed.
  */
 import React, { useCallback, useRef, useState } from 'react';
 import {
   StyleSheet, View, Text, Pressable, ActivityIndicator,
-  RefreshControl, SectionList, Image,
+  RefreshControl, SectionList, Image, TextInput,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useFocusEffect } from 'expo-router';
@@ -15,80 +16,101 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useTourTarget } from '@/contexts/TourContext';
 import { useExternalBlog } from '@/contexts/ExternalBlogContext';
-import { supabase } from '@/lib/supabase';
 import { fetchExternalFinanceArticles, type ExternalArticle } from '@/lib/externalNews';
-import type { BlogPost } from '@/types/database';
+import {
+  loadBlogPosts,
+  toggleBookmark,
+  BLOG_TAGS,
+  type BlogPostWithMeta,
+  type BlogTag,
+} from '@/lib/blogs';
+import type { Profile } from '@/types/database';
 
-type BlogPostWithAuthor = BlogPost & { author_name: string | null };
-
-type Section = 
+type Section =
   | { type: 'external'; title: string; data: ExternalArticle[] }
-  | { type: 'community'; title: string; data: BlogPostWithAuthor[] };
+  | { type: 'community'; title: string; data: BlogPostWithMeta[] };
 
 export default function BlogsFeedScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const { t } = useLanguage();
-  const [posts, setPosts] = useState<BlogPostWithAuthor[]>([]);
+  const [posts, setPosts] = useState<BlogPostWithMeta[]>([]);
   const [external, setExternal] = useState<ExternalArticle[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [search, setSearch] = useState('');
+  const [selectedTag, setSelectedTag] = useState<BlogTag | null>(null);
+  const [showSaved, setShowSaved] = useState(false);
+  const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
   const { setExternalArticles } = useExternalBlog();
 
-  const loadPosts = useCallback(async () => {
-    const [raw, articles] = await Promise.all([
-      (async () => {
-        const { data } = await (supabase as any)
-          .from('blog_posts')
-          .select('id, user_id, title, content, created_at, updated_at')
-          .order('created_at', { ascending: false })
-          .limit(100);
-        return (data ?? []) as BlogPost[];
-      })(),
-      fetchExternalFinanceArticles(10),
-    ]);
-    const userIds = [...new Set(raw.map((p: BlogPost) => p.user_id))];
-    let nameMap: Record<string, string> = {};
-    if (userIds.length > 0) {
-      const { data: profiles } = await supabase.from('profiles').select('id, full_name').in('id', userIds);
-      (profiles ?? []).forEach((p: { id: string; full_name: string | null }) => {
-        if (p.full_name) nameMap[p.id] = p.full_name;
-      });
+  const loadData = useCallback(async () => {
+    if (!user?.id) {
+      const [raw, articles] = await Promise.all([
+        loadBlogPosts(null, { search: search.trim() || undefined, tag: selectedTag ?? undefined, limit: 100 }),
+        fetchExternalFinanceArticles(10, selectedTag ? selectedTag as import('@/lib/externalNews').ExternalBlogTag : undefined),
+      ]);
+      setPosts(raw);
+      setExternal(articles);
+      setExternalArticles(articles);
+      setLoading(false);
+      setRefreshing(false);
+      return;
     }
-    setPosts(raw.map((p: BlogPost) => ({ ...p, author_name: nameMap[p.user_id] ?? null })));
+    const [communityPosts, articles] = await Promise.all([
+      loadBlogPosts(user.id, {
+        search: search.trim() || undefined,
+        tag: selectedTag ?? undefined,
+        limit: 100,
+        personalized: true,
+        profile: profile as Pick<Profile, 'risk_tolerance' | 'currency'> | null,
+      }),
+      fetchExternalFinanceArticles(10, selectedTag ?? undefined),
+    ]);
+    setPosts(communityPosts);
     setExternal(articles);
     setExternalArticles(articles);
+    setBookmarkedIds(new Set(communityPosts.filter((p) => p.bookmarked_by_me).map((p) => p.id)));
     setLoading(false);
     setRefreshing(false);
-  }, []);
+  }, [user?.id, search, selectedTag, profile, setExternalArticles]);
 
-  useFocusEffect(
-    useCallback(() => {
-      loadPosts();
-    }, [loadPosts])
-  );
+  useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
 
-  const onRefresh = useCallback(() => {
-    setRefreshing(true);
-    loadPosts();
-  }, [loadPosts]);
+  const onRefresh = useCallback(() => { setRefreshing(true); loadData(); }, [loadData]);
+
+  const handleBookmarkCommunity = useCallback(async (postId: string) => {
+    if (!user?.id) return;
+    const added = await toggleBookmark(user.id, postId, 'community');
+    setBookmarkedIds((prev) => {
+      const next = new Set(prev);
+      if (added) next.add(postId); else next.delete(postId);
+      return next;
+    });
+    setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, bookmarked_by_me: added } : p)));
+  }, [user?.id]);
 
   const tourRef = useRef<View>(null);
   useTourTarget('blogs', tourRef as any);
 
+  let communityData = posts;
+  if (showSaved && user?.id) {
+    communityData = posts.filter((p) => p.bookmarked_by_me);
+  }
+
   const sections: Section[] = [];
-  if (external.length > 0) {
+  if (external.length > 0 && !showSaved) {
     sections.push({ type: 'external', title: t('blogs_finance_news'), data: external });
   }
-  sections.push({ type: 'community', title: t('blogs_community'), data: posts });
+  sections.push({ type: 'community', title: t('blogs_community'), data: communityData });
 
   const renderSectionHeader = ({ section }: { section: Section }) => (
     <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>{section.title}</Text>
   );
 
-  const renderItem = ({ item, section, index }: { item: ExternalArticle | BlogPostWithAuthor; section: Section; index: number }) => {
+  const renderItem = ({ item, section, index }: { item: ExternalArticle | BlogPostWithMeta; section: Section; index: number }) => {
     if (section.type === 'external') {
       const a = item as ExternalArticle;
       const date = a.publishedAt ? new Date(a.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '';
@@ -113,7 +135,7 @@ export default function BlogsFeedScreen() {
         </Pressable>
       );
     }
-    const p = item as BlogPostWithAuthor;
+    const p = item as BlogPostWithMeta;
     const preview = p.content.length > 120 ? p.content.slice(0, 120) + '…' : p.content;
     const date = p.created_at ? new Date(p.created_at).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '';
     return (
@@ -121,17 +143,42 @@ export default function BlogsFeedScreen() {
         style={[styles.card, styles.cardCommunity, { backgroundColor: colors.card, borderColor: colors.border }]}
         onPress={() => router.push({ pathname: '/(tabs)/blogs/[id]', params: { id: p.id } })}
       >
-        <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>{p.title}</Text>
+        <View style={styles.cardCommunityHeader}>
+          <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>{p.title}</Text>
+          {user && (
+            <Pressable onPress={() => handleBookmarkCommunity(p.id)} hitSlop={12}>
+              <SymbolView
+                name={{ ios: p.bookmarked_by_me ? 'bookmark.fill' : 'bookmark', android: 'bookmark', web: 'bookmark' }}
+                tintColor={p.bookmarked_by_me ? colors.tint : colors.textSecondary}
+                size={22}
+              />
+            </Pressable>
+          )}
+        </View>
         <Text style={[styles.meta, { color: colors.textSecondary }]}>
           {p.author_name || t('blogs_anonymous')} · {date}
         </Text>
+        {(p as BlogPostWithMeta & { tags?: string[] }).tags?.length ? (
+          <View style={styles.tagRow}>
+            {((p as BlogPostWithMeta & { tags?: string[] }).tags ?? []).slice(0, 3).map((tag) => (
+              <View key={tag} style={[styles.tagChip, { backgroundColor: colors.tintMuted }]}>
+                <Text style={[styles.tagChipText, { color: colors.tint }]}>{tag}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
         <Text style={[styles.preview, { color: colors.textSecondary }]} numberOfLines={3}>{preview}</Text>
+        <View style={styles.cardFooter}>
+          <Text style={[styles.stat, { color: colors.textSecondary }]}>
+            ♥ {p.like_count} · 💬 {p.comment_count}
+          </Text>
+        </View>
       </Pressable>
     );
   };
 
-  const keyExtractor = (item: ExternalArticle | BlogPostWithAuthor, section: Section) =>
-    section.type === 'external' ? (item as ExternalArticle).id : (item as BlogPostWithAuthor).id;
+  const keyExtractor = (item: ExternalArticle | BlogPostWithMeta, section: Section) =>
+    section.type === 'external' ? (item as ExternalArticle).id : (item as BlogPostWithMeta).id;
 
   const listEmpty = sections.every((s) => s.data.length === 0);
 
@@ -146,6 +193,41 @@ export default function BlogsFeedScreen() {
 
   return (
     <View ref={tourRef} style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={[styles.searchRow, { backgroundColor: colors.background }]}>
+        <TextInput
+          style={[styles.searchInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
+          placeholder={t('blogs_search_placeholder')}
+          placeholderTextColor={colors.textSecondary}
+          value={search}
+          onChangeText={setSearch}
+          returnKeyType="search"
+        />
+        {user && (
+          <Pressable
+            style={[styles.savedBtn, showSaved ? { backgroundColor: colors.tint } : { borderColor: colors.border }]}
+            onPress={() => setShowSaved((v) => !v)}
+          >
+            <SymbolView name={{ ios: 'bookmark.fill', android: 'bookmark', web: 'bookmark' }} tintColor={showSaved ? '#fff' : colors.tint} size={20} />
+          </Pressable>
+        )}
+      </View>
+      <View style={styles.tagRow}>
+        <Pressable
+          style={[styles.tagChip, selectedTag === null ? { backgroundColor: colors.tint } : { backgroundColor: colors.tintMuted }]}
+          onPress={() => setSelectedTag(null)}
+        >
+          <Text style={[styles.tagChipText, { color: selectedTag === null ? '#fff' : colors.tint }]}>{t('blogs_tag_all')}</Text>
+        </Pressable>
+        {BLOG_TAGS.map((tag) => (
+          <Pressable
+            key={tag}
+            style={[styles.tagChip, selectedTag === tag ? { backgroundColor: colors.tint } : { backgroundColor: colors.tintMuted }]}
+            onPress={() => setSelectedTag(selectedTag === tag ? null : tag)}
+          >
+            <Text style={[styles.tagChipText, { color: selectedTag === tag ? '#fff' : colors.tint }]}>{t(`blogs_tag_${tag}`)}</Text>
+          </Pressable>
+        ))}
+      </View>
       <SectionList
         sections={sections}
         renderSectionHeader={renderSectionHeader}
@@ -189,21 +271,25 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   centered: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12 },
   loadingText: { fontSize: 14 },
+  searchRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 8, gap: 8, alignItems: 'center' },
+  searchInput: { flex: 1, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
+  savedBtn: { width: 44, height: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  tagRow: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 16, paddingBottom: 8, gap: 8 },
+  tagChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20 },
+  tagChipText: { fontSize: 13, fontWeight: '600' },
   listContent: { padding: 16, paddingBottom: 90 },
   sectionHeader: { fontSize: 13, fontWeight: '700', letterSpacing: 0.3, marginBottom: 10, marginTop: 8 },
-  card: {
-    borderRadius: 12,
-    borderWidth: 1,
-    marginBottom: 12,
-    overflow: 'hidden',
-  },
+  card: { borderRadius: 12, borderWidth: 1, marginBottom: 12, overflow: 'hidden' },
   cardCommunity: { padding: 16 },
+  cardCommunityHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
   cardImage: { width: '100%', height: 140, backgroundColor: '#eee' },
   cardText: { padding: 16 },
-  title: { fontSize: 17, fontWeight: '700', marginBottom: 4 },
+  title: { fontSize: 17, fontWeight: '700', marginBottom: 4, flex: 1 },
   meta: { fontSize: 12, marginBottom: 8 },
   preview: { fontSize: 14, lineHeight: 20 },
   readMore: { fontSize: 13, fontWeight: '600', marginTop: 6 },
+  cardFooter: { marginTop: 8 },
+  stat: { fontSize: 12 },
   emptyWrap: { paddingVertical: 48, alignItems: 'center' },
   emptyTitle: { fontSize: 18, fontWeight: '700', marginBottom: 8 },
   emptySub: { fontSize: 14, textAlign: 'center', marginBottom: 20 },

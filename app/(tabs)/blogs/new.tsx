@@ -12,6 +12,7 @@ import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
+import { BLOG_TAGS, type BlogTag } from '@/lib/blogs';
 
 export default function NewBlogPostScreen() {
   const colorScheme = useColorScheme();
@@ -21,9 +22,16 @@ export default function NewBlogPostScreen() {
   const { t } = useLanguage();
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [selectedTags, setSelectedTags] = useState<BlogTag[]>([]);
   const [saving, setSaving] = useState(false);
 
   const canPost = !!user && title.trim().length > 0 && content.trim().length > 0;
+
+  const toggleTag = (tag: BlogTag) => {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
 
   const submit = async () => {
     if (!user?.id || !canPost) return;
@@ -35,6 +43,7 @@ export default function NewBlogPostScreen() {
           user_id: user.id,
           title: title.trim(),
           content: content.trim(),
+          tags: selectedTags.length > 0 ? selectedTags : null,
           updated_at: new Date().toISOString(),
         })
         .select('id')
@@ -76,6 +85,23 @@ export default function NewBlogPostScreen() {
           maxLength={200}
           editable={!saving}
         />
+        <Text style={[styles.label, { color: colors.textSecondary }]}>{t('blogs_tags_label')}</Text>
+        <View style={styles.tagRow}>
+          {BLOG_TAGS.map((tag) => (
+            <Pressable
+              key={tag}
+              style={[
+                styles.tagChip,
+                { borderColor: colors.border, backgroundColor: selectedTags.includes(tag) ? colors.tintMuted : colors.card },
+              ]}
+              onPress={() => toggleTag(tag)}
+            >
+              <Text style={[styles.tagChipText, { color: selectedTags.includes(tag) ? colors.tint : colors.text }]}>
+                {t(`blogs_tag_${tag}`)}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
         <Text style={[styles.label, { color: colors.textSecondary }]}>{t('blogs_content_label')}</Text>
         <TextInput
           style={[styles.contentInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
@@ -121,6 +147,9 @@ const styles = StyleSheet.create({
     fontSize: 17,
     marginBottom: 20,
   },
+  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 20 },
+  tagChip: { borderWidth: 1, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8 },
+  tagChipText: { fontSize: 13, fontWeight: '600' },
   contentInput: {
     borderWidth: 1,
     borderRadius: 10,

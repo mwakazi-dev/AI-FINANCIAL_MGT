@@ -15,13 +15,32 @@ export interface ExternalArticle {
 const GNEWS_API_KEY = typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_GNEWS_API_KEY;
 const GNEWS_URL = 'https://gnews.io/api/v4/search';
 
-export async function fetchExternalFinanceArticles(limit = 10): Promise<ExternalArticle[]> {
+/** Tag-to-GNews query mapping for personalized feed */
+export const BLOG_TAG_QUERIES: Record<string, string> = {
+  savings: 'saving money OR emergency fund OR savings tips',
+  investing: 'investing OR stock market OR index funds',
+  budgeting: 'budgeting OR budget tips OR personal finance',
+  debt: 'debt payoff OR credit card debt',
+  tips: 'personal finance tips OR money tips',
+  news: 'finance news OR market news',
+};
+
+export type ExternalBlogTag = keyof typeof BLOG_TAG_QUERIES;
+
+export async function fetchExternalFinanceArticles(
+  limit = 10,
+  tag?: ExternalBlogTag
+): Promise<ExternalArticle[]> {
   const key = GNEWS_API_KEY?.trim();
   if (!key) return [];
 
+  const query = tag && BLOG_TAG_QUERIES[tag]
+    ? BLOG_TAG_QUERIES[tag]
+    : 'personal finance OR saving money OR budgeting';
+
   try {
     const params = new URLSearchParams({
-      q: 'personal finance OR saving money OR budgeting',
+      q: query,
       max: String(Math.min(limit, 10)),
       lang: 'en',
       apikey: key,

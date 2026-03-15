@@ -250,6 +250,7 @@ export interface Database {
           user_id: string;
           title: string;
           content: string;
+          tags: string[] | null;
           created_at: string;
           updated_at: string;
         };
@@ -258,10 +259,26 @@ export interface Database {
           user_id: string;
           title: string;
           content: string;
+          tags?: string[] | null;
           created_at?: string;
           updated_at?: string;
         };
         Update: Partial<Database['public']['Tables']['blog_posts']['Insert']>;
+      };
+      blog_likes: {
+        Row: { id: string; user_id: string; post_id: string; created_at: string };
+        Insert: { id?: string; user_id: string; post_id: string; created_at?: string };
+        Update: Partial<Database['public']['Tables']['blog_likes']['Insert']>;
+      };
+      blog_comments: {
+        Row: { id: string; user_id: string; post_id: string; content: string; created_at: string };
+        Insert: { id?: string; user_id: string; post_id: string; content: string; created_at?: string };
+        Update: Partial<Database['public']['Tables']['blog_comments']['Insert']>;
+      };
+      blog_bookmarks: {
+        Row: { id: string; user_id: string; source: 'community' | 'external'; post_id: string | null; external_id: string | null; created_at: string };
+        Insert: { id?: string; user_id: string; source: 'community' | 'external'; post_id?: string | null; external_id?: string | null; created_at?: string };
+        Update: Partial<Database['public']['Tables']['blog_bookmarks']['Insert']>;
       };
       goals: {
         Row: {

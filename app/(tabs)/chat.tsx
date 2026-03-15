@@ -4,7 +4,7 @@
 import React, {
   useCallback, useEffect, useRef, useState,
 } from 'react';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   StyleSheet, ScrollView, TextInput, Pressable,
   KeyboardAvoidingView, Platform, ActivityIndicator,
@@ -124,6 +124,7 @@ export default function ChatScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const router = useRouter();
+  const { initialMessage } = useLocalSearchParams<{ initialMessage?: string }>();
   const { user, refreshProfile } = useAuth();
   const { t } = useLanguage();
   const { isPremium, refreshSubscription } = useSubscription();
@@ -216,6 +217,19 @@ export default function ChatScreen() {
     else setMessages([]);
   }, [currentSessionId, loadMessages]);
 
+  const initialMessageProcessed = useRef(false);
+  useEffect(() => {
+    if (!initialMessage || initialMessageProcessed.current) return;
+    try {
+      const decoded = decodeURIComponent(initialMessage);
+      if (decoded.trim()) {
+        initialMessageProcessed.current = true;
+        setInput('');
+        setTimeout(() => sendMessage(decoded.trim()), 150);
+      }
+    } catch { /* ignore */ }
+  }, [initialMessage]);
+
   const startNewSession = async () => {
     setPendingBudget(null); setBudgetSaved(false);
     if (!canPersist || !user?.id) { setCurrentSessionId('local'); setMessages([]); return; }
@@ -235,8 +249,8 @@ export default function ChatScreen() {
       .update({ updated_at: new Date().toISOString() }).eq('id', sessionId);
   };
 
-  const sendMessage = async () => {
-    const text = input.trim();
+  const sendMessage = async (overrideText?: string) => {
+    const text = (overrideText ?? input).trim();
     if (!text || loading) return;
 
     let sessionId = currentSessionId;
