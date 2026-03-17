@@ -60,20 +60,20 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="blogs"
-        options={{
-          title: t('tab_blogs'),
-          tabBarIcon: ({ color }) => (
-            <SymbolView name={{ ios: 'book.closed.fill', android: 'menu_book', web: 'menu_book' }} tintColor={color} size={24} />
-          ),
-        }}
-      />
-      <Tabs.Screen
         name="goals"
         options={{
           title: t('tab_goals'),
           tabBarIcon: ({ color }) => (
             <SymbolView name={{ ios: 'target', android: 'track_changes', web: 'track_changes' }} tintColor={color} size={24} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="blogs"
+        options={{
+          title: t('tab_blogs'),
+          tabBarIcon: ({ color }) => (
+            <SymbolView name={{ ios: 'book.closed.fill', android: 'menu_book', web: 'menu_book' }} tintColor={color} size={24} />
           ),
         }}
       />
