@@ -10,7 +10,7 @@ import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useTourTarget } from '@/contexts/TourContext';
-import { supabase } from '@/lib/supabase';
+import { supabase, ensureSession } from '@/lib/supabase';
 import { getBudgetInsights, type BudgetInsight } from '@/lib/ai';
 import { checkBudgetLimit } from '@/lib/subscription';
 import { BUDGET_TEMPLATES, applyTemplate } from '@/lib/budgetTemplates';
@@ -31,7 +31,7 @@ import type { Budget as BudgetType, BudgetCategory, BankAccount } from '@/types/
 export default function BudgetScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
-  const { user, profile } = useAuth();
+  const { user, profile, session } = useAuth();
   const [budgets, setBudgets] = useState<BudgetType[]>([]);
   const [categories, setCategories] = useState<BudgetCategory[]>([]);
   const [selectedBudgetId, setSelectedBudgetId] = useState<string | null>(null);
@@ -294,6 +294,7 @@ export default function BudgetScreen() {
 
   const createBudget = async () => {
     if (!user?.id) return;
+    await ensureSession(session);
     const limit = await checkBudgetLimit(user.id);
     if (!limit.allowed) {
       setShowUpgrade(true);
@@ -325,14 +326,16 @@ export default function BudgetScreen() {
     ).length;
     const budgetName = sameMonthCount > 0 ? `${monthYear} Budget (${sameMonthCount + 1})` : `${monthYear} Budget`;
 
-    const { error } = await (supabase.from('budgets') as any).insert({
-      user_id: user.id,
-      name: budgetName,
-      period: 'monthly', total_amount: income || 0,
-      start_date: startStr,
-      end_date: endStr,
+    const { data, error } = await supabase.rpc('create_budget', {
+      p_name: budgetName,
+      p_period: 'monthly',
+      p_total_amount: income || 0,
+      p_start_date: startStr,
+      p_end_date: endStr,
+      p_categories: [],
     });
-    if (error) Alert.alert('Error', error.message);
+    const res = data as { ok?: boolean; error?: string } | null;
+    if (error || !res?.ok) Alert.alert('Error', res?.error ?? error?.message ?? 'Failed to create budget');
     else loadBudgets();
   };
 
@@ -364,6 +367,7 @@ export default function BudgetScreen() {
 
   const createBudgetFromTemplate = async (templateId: string, includeRollover: boolean) => {
     if (!user?.id) return;
+    await ensureSession(session);
     const template = BUDGET_TEMPLATES.find((t) => t.id === templateId);
     if (!template) return;
     setCreatingFromTemplate(true);
@@ -386,33 +390,19 @@ export default function BudgetScreen() {
     const budgetName = includeRollover
       ? `${monthYear} - ${template.name} (Rollover)`
       : `${monthYear} - ${template.name}`;
-    const { data: budgetData, error: budgetError } = await (supabase.from('budgets') as any)
-      .insert({
-        user_id: user.id,
-        name: budgetName,
-        period: 'monthly',
-        total_amount: totalAmount,
-        start_date: startStr,
-        end_date: endStr,
-      })
-      .select('id')
-      .single();
-    if (budgetError) {
-      Alert.alert('Error', budgetError.message);
+    const { data: rpcData, error: rpcError } = await supabase.rpc('create_budget', {
+      p_name: budgetName,
+      p_period: 'monthly',
+      p_total_amount: totalAmount,
+      p_start_date: startStr,
+      p_end_date: endStr,
+      p_categories: cats.map((c) => ({ name: c.name, planned_amount: c.planned_amount, icon: c.icon ?? null })),
+    });
+    const res = rpcData as { ok?: boolean; id?: string; error?: string } | null;
+    if (rpcError || !res?.ok) {
+      Alert.alert('Error', res?.error ?? rpcError?.message ?? 'Failed to create budget');
       setCreatingFromTemplate(false);
       return;
-    }
-    const budgetId = (budgetData as { id: string }).id;
-    if (cats.length > 0) {
-      await (supabase.from('budget_categories') as any).insert(
-        cats.map((c) => ({
-          budget_id: budgetId,
-          name: c.name,
-          planned_amount: c.planned_amount,
-          spent_amount: 0,
-          icon: c.icon ?? null,
-        }))
-      );
     }
     setCreatingFromTemplate(false);
     loadBudgets();
@@ -441,7 +431,9 @@ export default function BudgetScreen() {
       {/* ── Header ── */}
       <View style={styles.pageHeader}>
         <Text style={[styles.pageTitle, { color: colors.text }]}>{t('budget_title')}</Text>
-        <Pressable style={[styles.newBtn, { backgroundColor: colors.tint }]} onPress={openTemplatePicker}>
+        <Pressable
+          style={({ pressed }) => [styles.newBtn, { backgroundColor: colors.tint, opacity: pressed ? 0.9 : 1 }]}
+          onPress={openTemplatePicker}>
           <Text style={styles.newBtnText}>+ {t('add')}</Text>
         </Pressable>
       </View>
@@ -453,7 +445,9 @@ export default function BudgetScreen() {
           <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
             {t('budget_empty_sub')}
           </Text>
-          <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={openTemplatePicker}>
+          <Pressable
+            style={({ pressed }) => [styles.primaryBtn, { backgroundColor: colors.tint, opacity: pressed ? 0.9 : 1 }]}
+            onPress={openTemplatePicker}>
             <Text style={styles.primaryBtnText}>{t('budget_add')}</Text>
           </Pressable>
         </View>
@@ -1067,12 +1061,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20, paddingTop: 16, paddingBottom: 16,
   },
   pageTitle: { fontSize: 28, fontWeight: '800' },
-  newBtn: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 20 },
-  newBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  newBtn: { paddingVertical: 10, paddingHorizontal: 20, borderRadius: 22 },
+  newBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
 
   emptyCard: {
     margin: 20, borderRadius: 24, borderWidth: 1,
-    padding: 32, alignItems: 'center', gap: 8,
+    padding: 32, alignItems: 'center', gap: 12,
   },
   emptyEmoji: { fontSize: 40, marginBottom: 8 },
   emptyTitle: { fontSize: 20, fontWeight: '700' },
@@ -1151,8 +1145,8 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderRadius: 12,
     paddingHorizontal: 14, paddingVertical: 12, fontSize: 15,
   },
-  primaryBtn: { borderRadius: 14, paddingVertical: 14, alignItems: 'center' },
-  primaryBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  primaryBtn: { borderRadius: 14, paddingVertical: 14, paddingHorizontal: 28, alignItems: 'center' },
+  primaryBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
 
   emptyCats: { fontSize: 14, textAlign: 'center', paddingVertical: 16 },
 
