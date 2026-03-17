@@ -328,6 +328,8 @@ Currency: ${currency}
 Country: ${profile?.country ?? 'not set'}
 Risk tolerance: ${profile?.risk_tolerance ?? 'not set'}
 
+Today's date: ${new Date().toISOString().slice(0, 10)} (YYYY-MM-DD). When adding bills, ALWAYS use the current year and month for due_date. E.g. "28th of each month" → use this month's 28th or next month's if already passed.
+
 === BUDGETS ===
 ${budgetsSection}
 

@@ -30,9 +30,13 @@ export async function listBills(userId: string): Promise<Bill[]> {
 
 export async function listUpcomingBills(
   userId: string,
-  daysAhead = 31
+  daysAhead = 31,
+  includeOverdueDays = 30
 ): Promise<Bill[]> {
   const today = new Date().toISOString().slice(0, 10);
+  const past = new Date();
+  past.setDate(past.getDate() - includeOverdueDays);
+  const pastStr = past.toISOString().slice(0, 10);
   const future = new Date();
   future.setDate(future.getDate() + daysAhead);
   const futureStr = future.toISOString().slice(0, 10);
@@ -40,7 +44,7 @@ export async function listUpcomingBills(
     .from('bills')
     .select('*')
     .eq('user_id', userId)
-    .gte('due_date', today)
+    .gte('due_date', pastStr)
     .lte('due_date', futureStr)
     .order('due_date', { ascending: true });
   return (data ?? []) as Bill[];

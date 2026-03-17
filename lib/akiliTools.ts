@@ -488,15 +488,27 @@ export async function executeAkiliAction(
           return { success: false, message: '', error: 'Bill name, amount, and due_date required' };
         const currency = (p.currency ?? 'USD').trim() || 'USD';
         const recurrence = p.recurrence && ['none', 'monthly', 'yearly'].includes(p.recurrence) ? p.recurrence : 'monthly';
+        let dueDate = p.due_date.trim();
+        const today = new Date().toISOString().slice(0, 10);
+        if (dueDate < today && recurrence !== 'none') {
+          const [y, m, d] = dueDate.split('-').map(Number);
+          const now = new Date();
+          let next = new Date(y, m - 1, d);
+          while (next <= now) {
+            if (recurrence === 'monthly') next.setMonth(next.getMonth() + 1);
+            else next.setFullYear(next.getFullYear() + 1);
+          }
+          dueDate = next.toISOString().slice(0, 10);
+        }
         const { bill, error } = await createBill(userId, {
           name: p.name.trim(),
           amount: p.amount,
           currency,
-          due_date: p.due_date,
+          due_date: dueDate,
           recurrence,
         });
         if (error) return { success: false, message: '', error };
-        return { success: true, message: `Added bill "${bill!.name}" — ${currency} ${p.amount.toLocaleString()} due ${p.due_date} (${recurrence}).` };
+        return { success: true, message: `Added bill "${bill!.name}" — ${currency} ${p.amount.toLocaleString()} due ${dueDate} (${recurrence}).` };
       }
 
       case 'delete_bill': {
