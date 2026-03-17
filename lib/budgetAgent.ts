@@ -183,39 +183,31 @@ function buildFallbackBudget(
   };
 }
 
-/** Saves an AI-generated budget and its categories to Supabase. */
+/** Saves an AI-generated budget and its categories to Supabase via RPC.
+ * Uses create_budget RPC (security definer) to bypass RLS, avoiding
+ * "row-level security policy" errors when auth.uid() or session sync causes
+ * direct inserts to fail. */
 export async function saveBudgetToSupabase(
   userId: string,
   budget: AIBudget
 ): Promise<{ success: boolean; budgetId?: string; error?: string }> {
-  const { data: budgetData, error: budgetError } = await (supabase.from('budgets') as any)
-    .insert({
-      user_id: userId,
-      name: budget.name,
-      period: budget.period,
-      total_amount: budget.total_amount,
-      start_date: budget.start_date,
-      end_date: budget.end_date,
-    })
-    .select('id')
-    .single();
+  const categories = budget.categories.map((c) => ({
+    name: c.name,
+    planned_amount: c.planned_amount,
+    icon: c.icon ?? null,
+  }));
 
-  if (budgetError) return { success: false, error: budgetError.message };
+  const { data, error } = await (supabase as any).rpc('create_budget', {
+    p_name: budget.name,
+    p_period: budget.period,
+    p_total_amount: budget.total_amount,
+    p_start_date: budget.start_date,
+    p_end_date: budget.end_date,
+    p_categories: categories,
+  });
 
-  const budgetId = (budgetData as { id: string }).id;
-
-  if (budget.categories.length > 0) {
-    const { error: catError } = await (supabase.from('budget_categories') as any).insert(
-      budget.categories.map((c) => ({
-        budget_id: budgetId,
-        name: c.name,
-        planned_amount: c.planned_amount,
-        spent_amount: 0,
-        icon: c.icon ?? null,
-      }))
-    );
-    if (catError) return { success: false, error: catError.message };
-  }
-
-  return { success: true, budgetId };
+  if (error) return { success: false, error: error.message };
+  const result = data as { ok?: boolean; id?: string; error?: string };
+  if (!result?.ok) return { success: false, error: result.error ?? 'Failed to create budget' };
+  return { success: true, budgetId: result.id };
 }
