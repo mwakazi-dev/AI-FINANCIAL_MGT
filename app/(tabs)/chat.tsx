@@ -8,7 +8,7 @@ import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   StyleSheet, ScrollView, TextInput, Pressable,
   KeyboardAvoidingView, Platform, ActivityIndicator,
-  Animated, View, Text, SafeAreaView, Modal,
+  Animated, View, Text, SafeAreaView, Modal, Alert,
 } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
@@ -246,6 +246,32 @@ export default function ChatScreen() {
     setMessages([]); loadSessions();
   };
 
+  const clearAllChatHistory = useCallback(async () => {
+    if (!canPersist || !user?.id || sessions.length === 0) return;
+    Alert.alert(
+      t('akili_clear_history'),
+      t('akili_clear_history_confirm'),
+      [
+        { text: t('cancel'), style: 'cancel' },
+        {
+          text: t('akili_clear_history'),
+          style: 'destructive',
+          onPress: async () => {
+            const { error } = await (supabase.from('chat_sessions') as any)
+              .delete().eq('user_id', user.id);
+            if (error) return;
+            setSessions([]);
+            setCurrentSessionId(null);
+            setMessages([]);
+            setPendingBudget(null);
+            setBudgetSaved(false);
+            loadSessions();
+          },
+        },
+      ]
+    );
+  }, [canPersist, user?.id, sessions.length, t]);
+
   const appendMessage = (msg: ChatMessageType) => setMessages((prev) => [...prev, msg]);
 
   const persistMessage = async (sessionId: string, role: string, content: string) => {
@@ -454,10 +480,20 @@ export default function ChatScreen() {
             </View>
             </View>
           </View>
-          <Pressable style={[styles.newChatIconBtn, { backgroundColor: colors.tintMuted }]}
-            onPress={startNewSession}>
-            <Text style={[styles.newChatIconText, { color: colors.tint }]} accessibilityLabel={t('akili_new')}>✎</Text>
-          </Pressable>
+          <View style={styles.headerActions}>
+            {sessions.length > 0 && (
+              <Pressable
+                style={[styles.newChatIconBtn, { backgroundColor: colors.tintMuted, marginRight: 8 }]}
+                onPress={clearAllChatHistory}
+                accessibilityLabel={t('akili_clear_history')}>
+                <Text style={[styles.newChatIconText, { color: colors.textSecondary }]}>🗑</Text>
+              </Pressable>
+            )}
+            <Pressable style={[styles.newChatIconBtn, { backgroundColor: colors.tintMuted }]}
+              onPress={startNewSession}>
+              <Text style={[styles.newChatIconText, { color: colors.tint }]} accessibilityLabel={t('akili_new')}>✎</Text>
+            </Pressable>
+          </View>
         </View>
 
         {/* ── Session history strip ── */}
@@ -746,6 +782,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   headerName: { fontSize: 18, fontWeight: '800' },
   headerStatus: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
   statusDot: { width: 7, height: 7, borderRadius: 4 },
