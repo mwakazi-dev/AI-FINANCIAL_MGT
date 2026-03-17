@@ -748,7 +748,7 @@ export default function BudgetScreen() {
 
               {/* Edit budget modal */}
               <Modal visible={showEditBudget} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowEditBudget(false)}>
-                <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
+                <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background, flex: 1 }]}>
                   <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
                     <Text style={[styles.pickerTitle, { color: colors.text }]}>{t('budget_edit') ?? 'Edit budget'}</Text>
                     <Pressable onPress={() => setShowEditBudget(false)}>
@@ -774,7 +774,7 @@ export default function BudgetScreen() {
                       keyboardType="decimal-pad"
                     />
                     <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>{t('budget_period')}</Text>
-                    <View style={{ flexDirection: 'row', gap: 10, marginBottom: 24 }}>
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
                       {(['monthly', 'weekly'] as const).map((p) => (
                         <Pressable
                           key={p}
@@ -789,6 +789,8 @@ export default function BudgetScreen() {
                         </Pressable>
                       ))}
                     </View>
+                  </ScrollView>
+                  <View style={{ paddingHorizontal: 20, paddingBottom: 20, paddingTop: 12, justifyContent: 'flex-end' }}>
                     <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint }]} onPress={updateBudget}>
                       <Text style={styles.primaryBtnText}>{t('budget_save') ?? 'Save'}</Text>
                     </Pressable>
@@ -799,7 +801,7 @@ export default function BudgetScreen() {
                         <Text style={styles.primaryBtnText}>{t('budget_delete_btn') ?? 'Delete budget'}</Text>
                       </Pressable>
                     )}
-                  </ScrollView>
+                  </View>
                 </SafeAreaView>
               </Modal>
 
