@@ -15,6 +15,7 @@ export function DashboardWidgetRenderer({
   currency,
   monthlyIncome,
   onRemove,
+  onUpdateConfig,
 }: {
   widget: DashboardWidget;
   userId: string;
@@ -22,9 +23,11 @@ export function DashboardWidgetRenderer({
   currency: string;
   monthlyIncome: number;
   onRemove?: (id: string) => void;
+  onUpdateConfig?: (id: string, config: Record<string, unknown>) => void;
 }) {
   const kind = widget.kind as WidgetKind;
   const handleRemove = onRemove ? () => onRemove(widget.id) : undefined;
+  const handleUpdateConfig = onUpdateConfig ? (cfg: Record<string, unknown>) => onUpdateConfig(widget.id, cfg) : undefined;
 
   switch (kind) {
     case 'spending_by_category':
@@ -35,6 +38,7 @@ export function DashboardWidgetRenderer({
           colors={colors}
           currency={currency}
           onRemove={handleRemove}
+          onUpdateConfig={handleUpdateConfig}
         />
       );
     case 'budget_progress':
@@ -45,6 +49,7 @@ export function DashboardWidgetRenderer({
           colors={colors}
           currency={currency}
           onRemove={handleRemove}
+          onUpdateConfig={handleUpdateConfig}
         />
       );
     case 'income_vs_expense':
@@ -56,6 +61,7 @@ export function DashboardWidgetRenderer({
           currency={currency}
           monthlyIncome={monthlyIncome}
           onRemove={handleRemove}
+          onUpdateConfig={handleUpdateConfig}
         />
       );
     case 'recent_transactions':
@@ -66,6 +72,7 @@ export function DashboardWidgetRenderer({
           colors={colors}
           currency={currency}
           onRemove={handleRemove}
+          onUpdateConfig={handleUpdateConfig}
         />
       );
     default:

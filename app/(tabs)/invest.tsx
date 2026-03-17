@@ -42,6 +42,7 @@ import {
   type HoldingInput,
   type HoldingAssetType,
 } from '@/lib/invest';
+import { getAssetTypesForCountry } from '@/lib/investCountryIdeas';
 
 type RiskKey = 'conservative' | 'moderate' | 'aggressive';
 
@@ -50,15 +51,6 @@ const RISK_COLORS: Record<RiskKey, string> = {
   moderate: '#D97706',
   aggressive: '#DC2626',
 };
-
-const ASSET_TYPES: { value: HoldingAssetType; label: string }[] = [
-  { value: 'stock', label: 'Stock' },
-  { value: 'etf', label: 'ETF' },
-  { value: 'mutual_fund', label: 'Mutual Fund' },
-  { value: 'bond', label: 'Bond' },
-  { value: 'cash', label: 'Cash' },
-  { value: 'other', label: 'Other' },
-];
 
 export default function InvestScreen() {
   const colorScheme = useColorScheme();
@@ -104,6 +96,7 @@ export default function InvestScreen() {
   const [exporting, setExporting] = useState<string | null>(null);
 
   const risk = (profile?.risk_tolerance as RiskKey) ?? 'moderate';
+  const assetTypes = getAssetTypesForCountry(profile?.country);
 
   const totalMarketValue = holdings.reduce((s, h) => {
     const q = holdingQuotes[h.symbol];
@@ -182,7 +175,8 @@ export default function InvestScreen() {
 
   const openAddHolding = () => {
     setEditingHolding(null);
-    setHoldingForm({ symbol: '', quantity: 0, avg_cost: 0, asset_type: 'stock' });
+    const defaultType = (assetTypes[0]?.value as HoldingAssetType) ?? 'stock';
+    setHoldingForm({ symbol: '', quantity: 0, avg_cost: 0, asset_type: defaultType });
     setShowHoldingModal(true);
   };
 
@@ -278,7 +272,7 @@ export default function InvestScreen() {
     }
     setLoading(true);
     try {
-      setAdvice(await getInvestmentAdvice(risk, goal.trim() || undefined));
+      setAdvice(await getInvestmentAdvice(risk, goal.trim() || undefined, profile?.country));
       await recordInvestAdviceUsage(user.id);
     } catch {
       Alert.alert(t('error'), 'Could not load advice. Check your API key.');
@@ -649,17 +643,31 @@ export default function InvestScreen() {
             <Text style={[styles.modalTitle, { color: colors.text }]}>
               {editingHolding ? 'Edit holding' : t('invest_add_holding')}
             </Text>
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('invest_asset_type')}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+              {assetTypes.map((at) => (
+                <Pressable
+                  key={at.value}
+                  onPress={() => setHoldingForm((p) => ({ ...p, asset_type: at.value }))}
+                  style={[
+                    styles.assetTypeChip,
+                    { borderColor: holdingForm.asset_type === at.value ? colors.tint : colors.border, backgroundColor: holdingForm.asset_type === at.value ? colors.tint + '20' : colors.card },
+                  ]}>
+                  <Text style={[styles.assetTypeChipText, { color: holdingForm.asset_type === at.value ? colors.tint : colors.text }]}>{at.label}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
             <TextInput
-              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
-              placeholder={t('invest_symbol')}
+              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card, marginBottom: 12 }]}
+              placeholder={holdingForm.asset_type === 'stock' || holdingForm.asset_type === 'etf' ? t('invest_symbol') : 'Name (e.g. Coffee Farm, Airbnb Nairobi)'}
               placeholderTextColor={colors.textSecondary}
               value={holdingForm.symbol}
               onChangeText={(v) => setHoldingForm((p) => ({ ...p, symbol: v }))}
-              autoCapitalize="characters"
+              autoCapitalize={holdingForm.asset_type === 'stock' || holdingForm.asset_type === 'etf' ? 'characters' : 'words'}
               editable={!editingHolding}
             />
             <TextInput
-              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card, marginBottom: 12 }]}
               placeholder={t('invest_quantity')}
               placeholderTextColor={colors.textSecondary}
               value={holdingForm.quantity ? String(holdingForm.quantity) : ''}
@@ -667,7 +675,7 @@ export default function InvestScreen() {
               keyboardType="decimal-pad"
             />
             <TextInput
-              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
+              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card, marginBottom: 12 }]}
               placeholder={t('invest_avg_cost')}
               placeholderTextColor={colors.textSecondary}
               value={holdingForm.avg_cost ? String(holdingForm.avg_cost) : ''}
@@ -844,6 +852,8 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
   modalTitle: { fontSize: 20, fontWeight: '700', marginBottom: 20 },
+  assetTypeChip: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, borderWidth: 1, marginRight: 8 },
+  assetTypeChipText: { fontSize: 13, fontWeight: '600' },
   modalActions: { flexDirection: 'row', gap: 12, marginTop: 20 },
   modalBtn: { flex: 1, paddingVertical: 14, borderRadius: 14, alignItems: 'center' },
   modalBtnText: { fontSize: 16, fontWeight: '600' },

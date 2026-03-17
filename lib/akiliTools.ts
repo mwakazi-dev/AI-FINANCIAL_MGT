@@ -550,7 +550,7 @@ export async function executeAkiliAction(
         if (quantity <= 0 || avg_cost < 0)
           return { success: false, message: '', error: 'quantity must be positive, avg_cost non-negative' };
         const currency = (p.currency ?? 'USD').trim() || 'USD';
-        const asset_type = p.asset_type && ['stock', 'etf', 'mutual_fund', 'bond', 'cash', 'other'].includes(p.asset_type) ? p.asset_type : 'stock';
+        const asset_type = p.asset_type && ['stock', 'etf', 'mutual_fund', 'bond', 'cash', 'real_estate', 'farming', 'business', 'other'].includes(p.asset_type) ? p.asset_type : 'stock';
         const holding = await addHolding(userId, { symbol, quantity, avg_cost, asset_type, currency });
         if (!holding) return { success: false, message: '', error: 'Failed to add holding' };
         return { success: true, message: `Added ${quantity} ${symbol} @ ${currency} ${avg_cost.toLocaleString()} avg to your portfolio.` };

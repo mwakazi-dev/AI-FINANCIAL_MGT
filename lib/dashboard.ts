@@ -7,11 +7,13 @@ export type WidgetKind =
   | 'income_vs_expense'
   | 'recent_transactions';
 
+export type WidgetDisplayType = 'bar' | 'pie' | 'list' | 'ring' | 'compact';
+
 export type WidgetConfig = {
-  spending_by_category?: { budget_id?: string };
-  budget_progress?: { budget_id?: string };
-  income_vs_expense?: Record<string, never>;
-  recent_transactions?: { limit?: number };
+  spending_by_category?: { budget_id?: string; display?: WidgetDisplayType };
+  budget_progress?: { budget_id?: string; display?: WidgetDisplayType };
+  income_vs_expense?: { display?: WidgetDisplayType };
+  recent_transactions?: { limit?: number; display?: 'list' | 'compact' };
 };
 
 const WIDGET_TITLES: Record<WidgetKind, string> = {
@@ -73,6 +75,19 @@ export async function createWidget(
 
 export async function deleteWidget(widgetId: string): Promise<boolean> {
   const { error } = await supabase.from('dashboard_widgets').delete().eq('id', widgetId);
+  return !error;
+}
+
+export async function updateWidgetConfig(
+  userId: string,
+  widgetId: string,
+  config: Record<string, unknown>
+): Promise<boolean> {
+  const { error } = await supabase
+    .from('dashboard_widgets')
+    .update({ config })
+    .eq('id', widgetId)
+    .eq('user_id', userId);
   return !error;
 }
 

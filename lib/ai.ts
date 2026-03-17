@@ -118,9 +118,16 @@ Respond in JSON only, no markdown, with this exact structure:
 
 export async function getInvestmentAdvice(
   riskTolerance: 'conservative' | 'moderate' | 'aggressive',
-  goal?: string
+  goal?: string,
+  countryCode?: string | null
 ): Promise<InvestmentAdvice> {
-  const prompt = `You are an investment advisor. Risk tolerance: ${riskTolerance}. ${goal ? `Goal: ${goal}` : ''}
+  const { getCountryInvestmentIdeas } = await import('@/lib/investCountryIdeas');
+  const countryIdeas = getCountryInvestmentIdeas(countryCode);
+  const ideasHint = countryCode?.trim()
+    ? `User is in ${countryCode.trim().toUpperCase()}. Suggest investments common there: ${countryIdeas.slice(0, 6).map((i) => i.name).join(', ')}. Include real estate, farming, Airbnb, business, stocks, bonds, etc. as relevant.`
+    : '';
+
+  const prompt = `You are an investment advisor. Risk tolerance: ${riskTolerance}. ${goal ? `Goal: ${goal}` : ''} ${ideasHint}
 Respond in JSON only, no markdown:
 {"summary": "2-3 sentence advice", "options": [{"name": "...", "description": "...", "risk": "low|medium|high"}], "disclaimer": "This is not professional financial advice."}`;
 
@@ -136,11 +143,11 @@ Respond in JSON only, no markdown:
   } catch {
     return {
       summary: `For ${riskTolerance} risk, consider a mix of bonds and equities. Conservative: more bonds; aggressive: more stocks and ETFs.`,
-      options: [
-        { name: 'Index funds (e.g. S&P 500)', description: 'Broad market exposure, lower fees.', risk: 'medium' },
-        { name: 'Bonds / bond ETFs', description: 'Stable income, lower volatility.', risk: 'low' },
-        { name: 'Emergency fund (savings)', description: '3–6 months expenses in cash.', risk: 'low' },
-      ],
+      options: countryIdeas.slice(0, 5).map((i) => ({
+        name: i.name,
+        description: i.description,
+        risk: i.risk,
+      })),
       disclaimer: 'This is not professional financial advice. Consult a licensed advisor.',
     };
   }

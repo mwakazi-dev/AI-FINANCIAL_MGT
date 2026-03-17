@@ -10,7 +10,7 @@ import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useTourTarget } from '@/contexts/TourContext';
-import { listWidgets, deleteWidget, reorderWidgets } from '@/lib/dashboard';
+import { listWidgets, deleteWidget, reorderWidgets, updateWidgetConfig } from '@/lib/dashboard';
 import { getHomeInsights, type HomeInsightsData } from '@/lib/homeInsights';
 import { useSubscription } from '@/contexts/SubscriptionContext';
 import { supabase } from '@/lib/supabase';
@@ -72,6 +72,12 @@ export default function HomeScreen() {
     await deleteWidget(id);
     loadWidgets();
   }, [loadWidgets]);
+
+  const handleUpdateWidgetConfig = useCallback(async (id: string, config: Record<string, unknown>) => {
+    if (!user?.id) return;
+    const ok = await updateWidgetConfig(user.id, id, config);
+    if (ok) loadWidgets();
+  }, [user?.id, loadWidgets]);
 
   const displayName = profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'there';
   const currency = profile?.currency ?? 'USD';
@@ -233,11 +239,12 @@ export default function HomeScreen() {
             currency={currency}
             monthlyIncome={monthlyIncome}
             onRemove={handleRemoveWidget}
+            onUpdateConfig={handleUpdateWidgetConfig}
           />
         </Pressable>
       </ScaleDecorator>
     ),
-    [user?.id, colors, currency, monthlyIncome, handleRemoveWidget]
+    [user?.id, colors, currency, monthlyIncome, handleRemoveWidget, handleUpdateWidgetConfig]
   );
 
   const handleDragEnd = useCallback(

@@ -3,7 +3,7 @@
  */
 import { supabase } from '@/lib/supabase';
 
-export type HoldingAssetType = 'stock' | 'etf' | 'mutual_fund' | 'bond' | 'cash' | 'other';
+export type HoldingAssetType = 'stock' | 'etf' | 'mutual_fund' | 'bond' | 'cash' | 'real_estate' | 'farming' | 'business' | 'other';
 
 export type PortfolioHolding = {
   id: string;

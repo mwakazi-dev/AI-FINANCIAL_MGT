@@ -399,7 +399,7 @@ Valid actions (use account_name or budget_name when you don't have id):
 - delete_bill: {"action":"delete_bill","params":{"bill_name":"..."}} or bill_id
 - add_budget_category: {"action":"add_budget_category","params":{"budget_name":"...","category_name":"...","planned_amount":500}} — e.g. "Add 500 to Groceries category"
 - share_budget: {"action":"share_budget","params":{"budget_name":"..."}} — returns share link for household members to join
-- add_holding: {"action":"add_holding","params":{"symbol":"AAPL","quantity":10,"avg_cost":150,"asset_type":"stock|etf|mutual_fund|bond|cash|other","currency":"USD"}} — e.g. "Add 10 AAPL at 150" or "Add 5 MSFT to my portfolio"
+- add_holding: {"action":"add_holding","params":{"symbol":"AAPL","quantity":10,"avg_cost":150,"asset_type":"stock|etf|mutual_fund|bond|cash|real_estate|farming|business|other","currency":"USD"}} — e.g. "Add 10 AAPL at 150", "Add Coffee Farm 50000", "Add Airbnb Nairobi 200000"
 - delete_holding: {"action":"delete_holding","params":{"symbol":"AAPL"}} or holding_id — e.g. "Remove AAPL from my portfolio"
 
 Respect free-tier limits (2 accounts, 1 budget, 30 transactions/month, 1 widget). If at limit, do not output AKILI_ACTION; instead tell the user to upgrade.`;
