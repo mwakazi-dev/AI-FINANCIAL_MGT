@@ -118,14 +118,6 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
           <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
             <Text style={[styles.limitText, { color: colors.textSecondary }]}>{t('limit_reached')}</Text>
             <Text style={[styles.limitDesc, { color: colors.textSecondary }]}>{t('limit_reached_desc')}</Text>
-            <View style={styles.benefits}>
-              {benefits.map((b, i) => (
-                <View key={i} style={styles.benefitRow}>
-                  <Text style={[styles.benefitBullet, { color: colors.tint }]}>✓</Text>
-                  <Text style={[styles.benefitText, { color: colors.text }]}>{b}</Text>
-                </View>
-              ))}
-            </View>
 
             <View style={styles.planSelector}>
               <Pressable
@@ -162,6 +154,15 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
                 </View>
                 <Text style={[styles.planPrice, { color: colors.text }]}>{t('premium_price_year')}</Text>
               </Pressable>
+            </View>
+
+            <View style={styles.benefits}>
+              {benefits.map((b, i) => (
+                <View key={i} style={styles.benefitRow}>
+                  <Text style={[styles.benefitBullet, { color: colors.tint }]}>✓</Text>
+                  <Text style={[styles.benefitText, { color: colors.text }]}>{b}</Text>
+                </View>
+              ))}
             </View>
           </ScrollView>
           <View style={styles.actions}>
@@ -216,7 +217,7 @@ const styles = StyleSheet.create({
   scrollContent: { padding: 24, paddingTop: 12 },
   limitText: { fontSize: 15, fontWeight: '600', marginBottom: 4 },
   limitDesc: { fontSize: 14, marginBottom: 16 },
-  benefits: { gap: 10 },
+  benefits: { marginTop: 16, gap: 10 },
   benefitRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   benefitBullet: { fontSize: 16, fontWeight: '700' },
   benefitText: { fontSize: 15, flex: 1 },
