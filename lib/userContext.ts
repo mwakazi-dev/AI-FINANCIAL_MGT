@@ -398,6 +398,7 @@ Valid actions (use account_name or budget_name when you don't have id):
 - complete_goal: {"action":"complete_goal","params":{"goal_id":"uuid"|"goal_title":"..."}}
 - delete_goal: {"action":"delete_goal","params":{"goal_id":"uuid"|"goal_title":"..."}}
 - add_bill: {"action":"add_bill","params":{"name":"...","amount":100,"due_date":"YYYY-MM-DD","recurrence":"monthly|yearly|none","currency":"USD"}} — e.g. "Add rent bill 1500 due on the 1st"
+- mark_bill_paid: {"action":"mark_bill_paid","params":{"bill_name":"..."}} or bill_id — e.g. "Mark Loan Payment as paid"
 - delete_bill: {"action":"delete_bill","params":{"bill_name":"..."}} or bill_id
 - add_budget_category: {"action":"add_budget_category","params":{"budget_name":"...","category_name":"...","planned_amount":500}} — e.g. "Add 500 to Groceries category"
 - share_budget: {"action":"share_budget","params":{"budget_name":"..."}} — returns share link for household members to join

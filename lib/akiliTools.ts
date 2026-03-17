@@ -28,7 +28,7 @@ import {
   type GoalPeriodType,
   type GoalCategory,
 } from '@/lib/goals';
-import { createBill, deleteBill, listBills, type BillRecurrence } from '@/lib/bills';
+import { createBill, deleteBill, listBills, markBillAsPaid, type BillRecurrence } from '@/lib/bills';
 import { getShareLink } from '@/lib/budgetShare';
 import { addHolding, deleteHolding, listHoldings } from '@/lib/invest';
 
@@ -51,6 +51,7 @@ export type AkiliAction =
   | 'complete_goal'
   | 'delete_goal'
   | 'add_bill'
+  | 'mark_bill_paid'
   | 'delete_bill'
   | 'add_budget_category'
   | 'share_budget'
@@ -116,6 +117,7 @@ export type AkiliParams = {
   complete_goal?: { goal_id?: string; goal_title?: string };
   delete_goal?: { goal_id?: string; goal_title?: string };
   add_bill?: { name: string; amount: number; due_date: string; recurrence?: BillRecurrence; currency?: string };
+  mark_bill_paid?: { bill_id?: string; bill_name?: string };
   delete_bill?: { bill_id?: string; bill_name?: string };
   add_budget_category?: { budget_name?: string; budget_id?: string; category_name: string; planned_amount: number };
   share_budget?: { budget_name?: string; budget_id?: string };
@@ -155,6 +157,21 @@ async function getBudgetByIdOrName(_userId: string, id?: string, name?: string):
     return data ?? null;
   }
   return null;
+}
+
+/** Get the active budget for today (start_date <= today <= end_date). */
+async function getActiveBudgetForToday(userId: string): Promise<{ id: string; start_date: string; end_date: string } | null> {
+  const today = new Date().toISOString().slice(0, 10);
+  const { data: list } = await (supabase as any)
+    .from('budgets')
+    .select('id, start_date, end_date')
+    .eq('user_id', userId)
+    .lte('start_date', today)
+    .order('end_date', { ascending: false });
+  const budgets = (list ?? []) as { id: string; start_date: string; end_date: string | null }[];
+  const active = budgets.find((b) => !b.end_date || b.end_date >= today);
+  if (!active) return null;
+  return { id: active.id, start_date: active.start_date, end_date: active.end_date ?? active.start_date };
 }
 
 export async function executeAkiliAction(
@@ -509,6 +526,25 @@ export async function executeAkiliAction(
         });
         if (error) return { success: false, message: '', error };
         return { success: true, message: `Added bill "${bill!.name}" — ${currency} ${p.amount.toLocaleString()} due ${dueDate} (${recurrence}).` };
+      }
+
+      case 'mark_bill_paid': {
+        const p = params as AkiliParams['mark_bill_paid'];
+        const opts = await getActiveBudgetForToday(userId).then((b) =>
+          b ? { budgetId: b.id, budgetStartDate: b.start_date, budgetEndDate: b.end_date } : undefined
+        );
+        if (p?.bill_id) {
+          const { ok, error } = await markBillAsPaid(userId, p.bill_id, opts);
+          return { success: ok, message: ok ? 'Bill marked as paid.' : (error ?? 'Failed'), error: ok ? undefined : error };
+        }
+        if (p?.bill_name) {
+          const bills = await listBills(userId);
+          const bill = bills.find((b) => b.name.toLowerCase().includes(p.bill_name!.toLowerCase()));
+          if (!bill) return { success: false, message: '', error: 'Bill not found' };
+          const { ok, error } = await markBillAsPaid(userId, bill.id, opts);
+          return { success: ok, message: ok ? `Bill "${bill.name}" marked as paid.` : (error ?? 'Failed'), error: ok ? undefined : error };
+        }
+        return { success: false, message: '', error: 'bill_id or bill_name required' };
       }
 
       case 'delete_bill': {

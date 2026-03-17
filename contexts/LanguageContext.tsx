@@ -204,6 +204,8 @@ export const translations = {
     bills_recurrence_monthly: 'Monthly',
     bills_recurrence_yearly: 'Yearly',
     bills_reminder_days:   'Remind (days before)',
+    bills_mark_paid:       'Mark as paid',
+    bills_revert_paid:     'Revert (not paid)',
     budget_share_title:    'Share budget',
     budget_share_hint:     'Send this link to invite household members:',
     budget_share_btn:      'Share link',
@@ -610,6 +612,7 @@ export const translations = {
     budget_linked_account: 'Akaunti iliyoungananishwa',
     budget_link_account:  'Unganisha na akaunti',
     budget_no_account:    'Hakuna',
+    bills_revert_paid:    'Rudisha (haijalipiwa)',
 
     accounts_title:      'Akaunti Zangu',
     accounts_empty:      'Hakuna akaunti bado',

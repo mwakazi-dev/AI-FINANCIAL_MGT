@@ -15,7 +15,7 @@ import { getBudgetInsights, type BudgetInsight } from '@/lib/ai';
 import { checkBudgetLimit } from '@/lib/subscription';
 import { BUDGET_TEMPLATES, applyTemplate } from '@/lib/budgetTemplates';
 import { getPreviousBudgetRollover, getSmartCategorySuggestions, type SuggestedCategory } from '@/lib/smartCategories';
-import { listUpcomingBills, createBill, deleteBill, formatBillDueDate, type Bill, type BillRecurrence } from '@/lib/bills';
+import { listUpcomingBills, createBill, deleteBill, markBillAsPaid, revertBillPaid, formatBillDueDate, type Bill, type BillRecurrence } from '@/lib/bills';
 import {
   checkRecognitionAvailable,
   useSpeechRecognitionEvent,
@@ -579,6 +579,45 @@ export default function BudgetScreen() {
                         </View>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                           <Text style={[styles.catAmounts, { color: colors.text }]}>{bill.currency} {Number(bill.amount).toLocaleString()}</Text>
+                          {bill.last_paid_budget_id === selectedBudget?.id ? (
+                            <Pressable
+                              onPress={async () => {
+                                const opts = selectedBudget ? {
+                                  budgetId: selectedBudget.id,
+                                  budgetStartDate: selectedBudget.start_date,
+                                  budgetEndDate: selectedBudget.end_date ?? selectedBudget.start_date,
+                                } : undefined;
+                                const { ok, error } = await revertBillPaid(user!.id, bill.id, opts);
+                                if (ok) {
+                                  loadBills();
+                                  loadCategories();
+                                } else if (error) Alert.alert(t('error'), error);
+                              }}
+                              hitSlop={8}
+                              style={[styles.billMarkPaidBtn, { backgroundColor: (colors.textSecondary || '#888') + '30' }]}
+                              accessibilityLabel={t('bills_revert_paid')}>
+                              <Text style={{ fontSize: 14, color: colors.textSecondary, fontWeight: '600' }}>↩</Text>
+                            </Pressable>
+                          ) : (
+                            <Pressable
+                              onPress={async () => {
+                                const opts = selectedBudget ? {
+                                  budgetId: selectedBudget.id,
+                                  budgetStartDate: selectedBudget.start_date,
+                                  budgetEndDate: selectedBudget.end_date ?? selectedBudget.start_date,
+                                } : undefined;
+                                const { ok, error } = await markBillAsPaid(user!.id, bill.id, opts);
+                                if (ok) {
+                                  loadBills();
+                                  loadCategories();
+                                } else if (error) Alert.alert(t('error'), error);
+                              }}
+                              hitSlop={8}
+                              style={[styles.billMarkPaidBtn, { backgroundColor: colors.tint + '20' }]}
+                              accessibilityLabel={t('bills_mark_paid')}>
+                              <Text style={{ fontSize: 14, color: colors.tint, fontWeight: '700' }}>✓</Text>
+                            </Pressable>
+                          )}
                           <Pressable onPress={() => Alert.alert(t('delete'), `${t('bills_upcoming')}: ${bill.name}`, [
                             { text: t('cancel'), style: 'cancel' },
                             { text: t('delete'), style: 'destructive', onPress: async () => {
@@ -1154,6 +1193,7 @@ const styles = StyleSheet.create({
 
   catRow: { paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, minWidth: 0 },
   catTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, minWidth: 0 },
+  billMarkPaidBtn: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   catNameWrap: { flex: 1, minWidth: 0 },
   catName: { fontSize: 15, fontWeight: '600' },
   catAmounts: { fontSize: 12, flexShrink: 0, maxWidth: '48%' },
