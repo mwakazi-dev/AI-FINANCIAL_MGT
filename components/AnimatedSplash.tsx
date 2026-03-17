@@ -2,7 +2,7 @@
  * Animated Valmo splash screen. Shows while app loads, then fades out.
  */
 import React, { useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, Animated, Dimensions } from 'react-native';
+import { View, Text, Image, StyleSheet, Animated, Dimensions } from 'react-native';
 
 const { width } = Dimensions.get('window');
 
@@ -101,9 +101,11 @@ export default function AnimatedSplash({ ready = false, onComplete }: AnimatedSp
           },
         ]}
       >
-        <View style={styles.logoInner}>
-          <Text style={styles.logoText}>V</Text>
-        </View>
+        <Image
+          source={require('../assets/images/logo.png')}
+          style={styles.logoImage}
+          resizeMode="contain"
+        />
       </Animated.View>
 
       {/* Brand name */}
@@ -139,10 +141,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   logoWrap: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    backgroundColor: '#0D9488',
+    width: 120,
+    height: 120,
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#0D9488',
@@ -151,19 +151,9 @@ const styles = StyleSheet.create({
     shadowRadius: 20,
     elevation: 12,
   },
-  logoInner: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  logoText: {
-    fontSize: 42,
-    fontWeight: '800',
-    color: '#fff',
-    letterSpacing: -1,
+  logoImage: {
+    width: 120,
+    height: 120,
   },
   brandName: {
     marginTop: 24,

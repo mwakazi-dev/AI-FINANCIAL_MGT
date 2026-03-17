@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   StyleSheet, View, Text, TextInput, Pressable, Modal,
-  ScrollView, KeyboardAvoidingView, Platform, ActivityIndicator,
+  ScrollView, KeyboardAvoidingView, Platform, ActivityIndicator, Image,
 } from 'react-native';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
@@ -180,9 +180,7 @@ export default function AuthScreen() {
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
           <View style={styles.brand}>
-            <View style={[styles.brandIcon, { backgroundColor: colors.tint }]}>
-              <Text style={styles.brandIconText}>V</Text>
-            </View>
+            <Image source={require('../assets/images/logo.png')} style={styles.brandLogo} resizeMode="contain" />
             <Text style={[styles.brandName, { color: colors.text }]}>Valmo</Text>
             <Text style={[styles.brandTagline, { color: colors.textSecondary }]}>{t('auth_set_password_tagline')}</Text>
           </View>
@@ -224,9 +222,7 @@ export default function AuthScreen() {
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
           <View style={styles.brand}>
-            <View style={[styles.brandIcon, { backgroundColor: colors.tint }]}>
-              <Text style={styles.brandIconText}>V</Text>
-            </View>
+            <Image source={require('../assets/images/logo.png')} style={styles.brandLogo} resizeMode="contain" />
             <Text style={[styles.brandName, { color: colors.text }]}>Valmo</Text>
             <Text style={[styles.brandTagline, { color: colors.textSecondary }]}>{t('auth_verify_title')}</Text>
           </View>
@@ -272,9 +268,7 @@ export default function AuthScreen() {
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
           <View style={styles.brand}>
-            <View style={[styles.brandIcon, { backgroundColor: colors.tint }]}>
-              <Text style={styles.brandIconText}>V</Text>
-            </View>
+            <Image source={require('../assets/images/logo.png')} style={styles.brandLogo} resizeMode="contain" />
             <Text style={[styles.brandName, { color: colors.text }]}>Valmo</Text>
             <Text style={[styles.brandTagline, { color: colors.textSecondary }]}>{t('auth_set_password_tagline')}</Text>
           </View>
@@ -344,9 +338,7 @@ export default function AuthScreen() {
 
         {/* Brand header */}
         <View style={styles.brand}>
-          <View style={[styles.brandIcon, { backgroundColor: colors.tint }]}>
-            <Text style={styles.brandIconText}>V</Text>
-          </View>
+          <Image source={require('../assets/images/logo.png')} style={styles.brandLogo} resizeMode="contain" />
           <Text style={[styles.brandName, { color: colors.text }]}>Valmo</Text>
           <Text style={[styles.brandTagline, { color: colors.textSecondary }]}>
             Your AI-powered money manager
@@ -482,8 +474,7 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 1, paddingHorizontal: 24, paddingVertical: 48 },
 
   brand: { alignItems: 'center', marginBottom: 32, gap: 8 },
-  brandIcon: { width: 72, height: 72, borderRadius: 22, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
-  brandIconText: { color: '#fff', fontSize: 38, fontWeight: '800' },
+  brandLogo: { width: 88, height: 88, marginBottom: 4 },
   brandName: { fontSize: 28, fontWeight: '800', letterSpacing: -0.5 },
   brandTagline: { fontSize: 14 },
 
