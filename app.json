@@ -2,7 +2,7 @@
   "expo": {
     "name": "Valmo",
     "slug": "ai-financial-mgt",
-    "version": "1.0.9",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/logo.png",
     "scheme": "aifinancialmgt",
@@ -15,11 +15,11 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.valmo.app",
-      "buildNumber": "8"
+      "buildNumber": "9"
     },
     "android": {
       "package": "com.valmo.app",
-      "versionCode": 8,
+      "versionCode": 9,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
