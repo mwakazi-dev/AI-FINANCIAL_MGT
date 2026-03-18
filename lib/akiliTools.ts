@@ -631,6 +631,64 @@ export async function executeAkiliAction(
 
 const AKILI_ACTION_PREFIX = 'AKILI_ACTION:';
 
+/**
+ * Fallback: parse user message (and optionally recent messages) for bill-add intent when AI didn't output AKILI_ACTION.
+ * Handles patterns like "add bill Testing amount 3000 KES due 2026-03-25 recurring" and "Add the bill again" (from context).
+ */
+export function tryParseBillFromUserMessage(
+  userMessage: string,
+  recentMessages?: { role: string; content: string }[]
+): { name: string; amount: number; due_date: string; recurrence: BillRecurrence; currency: string } | null {
+  const allRecent = (recentMessages ?? []).map((m) => m.content);
+  const toSearch = [userMessage, ...allRecent.slice(-5)];
+  for (const msg of toSearch) {
+    const parsed = tryParseSingleMessage(msg);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+function tryParseSingleMessage(userMessage: string): { name: string; amount: number; due_date: string; recurrence: BillRecurrence; currency: string } | null {
+  const lower = userMessage.toLowerCase().trim();
+  if (!/add|bill|amount|due|kes|usd|\d{4}-\d{2}-\d{2}/i.test(userMessage)) return null;
+  let name = '';
+  let amount = 0;
+  let dueDate = '';
+  let recurrence: BillRecurrence = 'monthly';
+  let currency = 'KES';
+  const curMatch = userMessage.match(/\b(KES|USD|EUR|GBP)\b/i);
+  if (curMatch) currency = curMatch[1]!.toUpperCase();
+  const amtMatch = userMessage.match(/(?:amount|kes|usd)[:\s]+([\d,]+(?:\.\d+)?)|([\d,]+(?:\.\d+)?)\s*(?:kes|usd|eur|gbp)/i) ?? userMessage.match(/\b([\d,]+(?:\.\d+)?)\s*(?:kes|usd|eur|gbp)/i) ?? userMessage.match(/\b([\d,]+(?:\.\d+)?)\b/);
+  if (amtMatch) amount = parseFloat((amtMatch[1] ?? amtMatch[2] ?? amtMatch[1] ?? '0').replace(/,/g, ''));
+  const dateMatch = userMessage.match(/(?:due\s*date|date)[:\s]*(\d{4}-\d{2}-\d{2})/i) ?? userMessage.match(/(\d{4}-\d{2}-\d{2})/);
+  if (dateMatch) dueDate = (dateMatch[1] ?? dateMatch[0])!;
+  if (/recurring|monthly|yearly|once|one-time|none/i.test(lower)) {
+    if (/yearly|annual/i.test(lower)) recurrence = 'yearly';
+    else if (/once|one-time|none|single/i.test(lower)) recurrence = 'none';
+    else recurrence = 'monthly';
+  }
+  const nameFromLabel = userMessage.match(/(?:bill\s*name|name)[:\s]+([^\n,]+?)(?:\s+amount|\s+due|$)/i);
+  if (nameFromLabel) name = nameFromLabel[1]!.trim();
+  if (!name) {
+    const keywords = /^(add|bill|amount|due|date|kes|usd|eur|gbp|recurring|monthly|yearly|once|one-time|none|single|a|the)$/i;
+    const parts = userMessage.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
+    const nameParts: string[] = [];
+    for (const p of parts) {
+      if (keywords.test(p)) continue;
+      if (/^\d+$/.test(p) || /^\d+\.\d+$/.test(p) || /^\d{4}-\d{2}-\d{2}$/.test(p)) break;
+      nameParts.push(p);
+    }
+    name = nameParts.join(' ').trim();
+  }
+  if (!name) name = 'Bill';
+  if (amount <= 0) return null;
+  if (!dueDate) {
+    const today = new Date();
+    dueDate = today.toISOString().slice(0, 10);
+  }
+  return { name, amount, due_date: dueDate, recurrence, currency };
+}
+
 export type ParsedAkiliAction = { action: AkiliAction; params: AkiliParams[keyof AkiliParams] };
 
 export function parseAkiliAction(reply: string): { action: AkiliAction; params: AkiliParams[keyof AkiliParams]; cleanReply: string } | null {

@@ -53,6 +53,22 @@ export async function listUpcomingBills(
   return (data ?? []) as Bill[];
 }
 
+/** List bills within an explicit date range (inclusive). */
+export async function listBillsInRange(
+  userId: string,
+  startDate: string,
+  endDate: string
+): Promise<Bill[]> {
+  const { data } = await (supabase as any)
+    .from('bills')
+    .select('*')
+    .eq('user_id', userId)
+    .gte('due_date', startDate)
+    .lte('due_date', endDate)
+    .order('due_date', { ascending: true });
+  return (data ?? []) as Bill[];
+}
+
 export async function createBill(
   userId: string,
   input: { name: string; amount: number; currency?: string; due_date: string; recurrence?: BillRecurrence; budget_category_id?: string | null; reminder_days_before?: number }

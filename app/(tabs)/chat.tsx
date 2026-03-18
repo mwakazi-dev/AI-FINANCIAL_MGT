@@ -21,7 +21,7 @@ import { parseAddWidgetIntent, createWidget, getWidgetTitle } from '@/lib/dashbo
 import { checkAiMessageLimit, checkWidgetLimit, getSubscriptionStatus } from '@/lib/subscription';
 import UpgradeModal from '@/components/UpgradeModal';
 import { buildFinancialContext, handleLocalQuery } from '@/lib/userContext';
-import { parseAllAkiliActions, executeAkiliAction } from '@/lib/akiliTools';
+import { parseAllAkiliActions, executeAkiliAction, tryParseBillFromUserMessage } from '@/lib/akiliTools';
 import { useSubscription } from '@/contexts/SubscriptionContext';
 import { useExternalBlog } from '@/contexts/ExternalBlogContext';
 import {
@@ -382,11 +382,19 @@ export default function ChatScreen() {
         reply = localAnswer ?? (await sendChatMessage(history, systemPrompt));
 
         const parsed = parseAllAkiliActions(reply);
-        if (parsed.actions.length > 0 && user?.id) {
+        let actionsToRun: { action: string; params: Record<string, unknown> }[] = parsed.actions;
+        if (actionsToRun.length === 0 && user?.id) {
+          const recent = history.map((m) => ({ role: m.role, content: m.content }));
+          const fallback = tryParseBillFromUserMessage(text, recent);
+          if (fallback) {
+            actionsToRun = [{ action: 'add_bill', params: fallback }];
+          }
+        }
+        if (actionsToRun.length > 0 && user?.id) {
           const results: string[] = [];
           const profileIsPremium = ctx?.data?.profile?.subscription_tier === 'premium';
-          for (const { action, params } of parsed.actions) {
-            const result = await executeAkiliAction(user.id, action, params, { isPremium: isPremium || profileIsPremium });
+          for (const { action, params } of actionsToRun) {
+            const result = await executeAkiliAction(user.id, action as any, params, { isPremium: isPremium || profileIsPremium });
             if (action === 'update_profile' && result.success) await refreshProfile();
             results.push(result.success ? `✓ ${String(result.message ?? '')}` : `✕ ${String(result.error ?? '')}`);
           }

@@ -15,7 +15,7 @@ import { getBudgetInsights, type BudgetInsight } from '@/lib/ai';
 import { checkBudgetLimit } from '@/lib/subscription';
 import { BUDGET_TEMPLATES, applyTemplate } from '@/lib/budgetTemplates';
 import { getPreviousBudgetRollover, getSmartCategorySuggestions, type SuggestedCategory } from '@/lib/smartCategories';
-import { listUpcomingBills, createBill, deleteBill, markBillAsPaid, revertBillPaid, formatBillDueDate, type Bill, type BillRecurrence } from '@/lib/bills';
+import { listBills, createBill, deleteBill, markBillAsPaid, revertBillPaid, formatBillDueDate, type Bill, type BillRecurrence } from '@/lib/bills';
 import {
   checkRecognitionAvailable,
   useSpeechRecognitionEvent,
@@ -138,9 +138,21 @@ export default function BudgetScreen() {
 
   const loadBills = useCallback(async () => {
     if (!user?.id) return;
-    const list = await listUpcomingBills(user.id, 31);
-    setBills(list);
-  }, [user?.id]);
+    const all = await listBills(user.id);
+    const sel = budgets.find((b) => b.id === selectedBudgetId);
+    if (sel?.start_date) {
+      const start = sel.start_date;
+      let end = sel.end_date ?? '';
+      if (!end) {
+        const [y, m] = start.split('-').map(Number);
+        const lastDay = new Date(y, m, 0).getDate();
+        end = `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+      }
+      setBills(all.filter((b) => b.due_date >= start && b.due_date <= end));
+    } else {
+      setBills(all);
+    }
+  }, [user?.id, budgets, selectedBudgetId]);
 
   const startVoiceInput = useCallback(async () => {
     if (!voiceAvailable) {
@@ -165,8 +177,13 @@ export default function BudgetScreen() {
     stopSpeechRecognition();
   }, []);
 
-  useFocusEffect(useCallback(() => { loadBudgets(); loadAccounts(); loadBills(); }, [loadBudgets, loadAccounts, loadBills]));
+  useFocusEffect(useCallback(() => {
+    loadBudgets();
+    loadAccounts();
+    loadBills();
+  }, [loadBudgets, loadAccounts, loadBills]));
   useEffect(() => { loadCategories(); }, [loadCategories]);
+  useEffect(() => { loadBills(); }, [loadBills]);
   useEffect(() => { loadPreviousMonthSavings(); }, [loadPreviousMonthSavings]);
 
   useEffect(() => {
@@ -413,6 +430,9 @@ export default function BudgetScreen() {
   const totalSpent = categories.reduce((s, c) => s + c.spent_amount, 0);
   const remaining = totalPlanned - totalSpent;
   const spentPercent = totalPlanned > 0 ? Math.min(totalSpent / totalPlanned, 1) : 0;
+  const unpaidBills = bills.filter((b) => b.last_paid_budget_id !== selectedBudget?.id);
+  const billsDueTotal = unpaidBills.reduce((s, b) => s + Number(b.amount), 0);
+  const availableAfterBills = Math.max(0, remaining - billsDueTotal);
 
   const tourRef = useRef<View>(null);
   useTourTarget('budget', tourRef as any);
@@ -532,6 +552,22 @@ export default function BudgetScreen() {
                 <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>
                   {(spentPercent * 100).toFixed(0)}% of budget used
                 </Text>
+                {unpaidBills.length > 0 && (
+                  <View style={[styles.prevMonthRow, { borderTopColor: colors.border }]}>
+                    <Text style={[styles.prevMonthLabel, { color: colors.textSecondary }]}>{t('bills_due_this_period')}</Text>
+                    <Text style={[styles.prevMonthVal, { color: colors.text }]}>
+                      {currency} {billsDueTotal.toLocaleString()} ({unpaidBills.length})
+                    </Text>
+                  </View>
+                )}
+                {unpaidBills.length > 0 && (
+                  <View style={[styles.prevMonthRow, { borderTopColor: colors.border }]}>
+                    <Text style={[styles.prevMonthLabel, { color: colors.textSecondary }]}>{t('budget_available_after_bills')}</Text>
+                    <Text style={[styles.prevMonthVal, { color: colors.positive }]}>
+                      {currency} {availableAfterBills.toLocaleString()}
+                    </Text>
+                  </View>
+                )}
                 {prevMonthSavings && (
                   <View style={[styles.prevMonthRow, { borderTopColor: colors.border }]}>
                     <Text style={[styles.prevMonthLabel, { color: colors.textSecondary }]}>Last month</Text>
@@ -563,12 +599,19 @@ export default function BudgetScreen() {
               <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.sectionHeader}>
                   <Text style={[styles.sectionTitle, { color: colors.text }]}>🔔 {t('bills_upcoming')}</Text>
-                  <Pressable onPress={() => { setBillFormName(''); setBillFormAmount(''); setBillFormDueDate(''); setBillFormRecurrence('monthly'); setShowAddBill(true); }}>
+                  <Pressable onPress={() => {
+                    const defaultDue = selectedBudget?.start_date ?? new Date().toISOString().slice(0, 10);
+                    setBillFormName(''); setBillFormAmount(''); setBillFormDueDate(defaultDue); setBillFormRecurrence('monthly');
+                    setShowAddBill(true);
+                  }}>
                     <Text style={[styles.sectionAction, { color: colors.tint }]}>+ {t('bills_add')}</Text>
                   </Pressable>
                 </View>
                 {bills.length === 0 ? (
-                  <Text style={[styles.emptyCats, { color: colors.textSecondary }]}>{t('bills_empty')}</Text>
+                  <View>
+                    <Text style={[styles.emptyCats, { color: colors.textSecondary }]}>{t('bills_empty')}</Text>
+                    <Text style={[styles.emptyCats, { color: colors.textSecondary, fontSize: 13, marginTop: 4 }]}>{t('bills_empty_hint')}</Text>
+                  </View>
                 ) : (
                   bills.map((bill) => (
                     <View key={bill.id} style={[styles.catRow, { borderBottomColor: colors.border }]}>

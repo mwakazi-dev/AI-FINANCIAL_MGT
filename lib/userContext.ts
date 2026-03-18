@@ -369,15 +369,17 @@ Rules:
 === ACTIONS YOU CAN PERFORM (CRUD) ===
 You CAN create, update, and DELETE accounts, budgets, transactions, and widgets directly. Never say "I can't delete" or "go to the Accounts tab" when the user asks you to delete something — use the action below instead.
 
-When the user clearly asks you to CREATE, UPDATE, or DELETE something, you MUST output exactly one line in this format (no other text on that line):
+When the user clearly asks you to CREATE, UPDATE, or DELETE something, you MUST output an action line in this format (no other text on that line):
 AKILI_ACTION:{"action":"ACTION_NAME","params":{...}}
-Then on the next line you may add a short message. The app will run the action and show the result.
+CRITICAL: The app ONLY creates/updates/deletes when it finds this exact line. Writing "✓ Added bill" or similar in plain text does NOT create anything — the user will not see it. You MUST output the AKILI_ACTION JSON line for anything to happen.
+If the user asks to do MULTIPLE operations (e.g. add several bills), output MULTIPLE AKILI_ACTION lines — one per operation. The app will run all actions.
 
 Examples:
 - User: "Delete my Savings account" → output: AKILI_ACTION:{"action":"delete_account","params":{"account_name":"Savings"}}
 - User: "Delete all my accounts" or "Delete all available accounts" → output: AKILI_ACTION:{"action":"delete_all_accounts","params":{}}
 - User: "Create a savings account called Emergency with 10000" → output: AKILI_ACTION:{"action":"create_account","params":{"name":"Emergency","account_type":"savings","balance":10000}}
 - User: "Set my monthly income to 190000 KES" or "Update my income to KES 190000" → output: AKILI_ACTION:{"action":"update_profile","params":{"monthly_income":190000,"currency":"KES"}} — when user asks to update income, you MUST include monthly_income in params.
+- User: "Add rent bill 1500 due on the 1st and wifi bill 3000 due on the 5th" → output two AKILI_ACTION lines (one for each bill).
 
 Valid actions (use account_name or budget_name when you don't have id):
 - create_account: {"action":"create_account","params":{"name":"...","account_type":"checking|savings|credit|investment|other","balance":0,"currency":"USD","color":"#0D9488"}} — color is optional hex (e.g. #0D9488, #7C3AED, #2563EB)
@@ -397,7 +399,7 @@ Valid actions (use account_name or budget_name when you don't have id):
 - add_goal_progress: {"action":"add_goal_progress","params":{"goal_id":"uuid"|"goal_title":"...","amount":5000}} — e.g. "Add 5000 to my car fund goal"
 - complete_goal: {"action":"complete_goal","params":{"goal_id":"uuid"|"goal_title":"..."}}
 - delete_goal: {"action":"delete_goal","params":{"goal_id":"uuid"|"goal_title":"..."}}
-- add_bill: {"action":"add_bill","params":{"name":"...","amount":100,"due_date":"YYYY-MM-DD","recurrence":"monthly|yearly|none","currency":"USD"}} — e.g. "Add rent bill 1500 due on the 1st"
+- add_bill: {"action":"add_bill","params":{"name":"...","amount":100,"due_date":"YYYY-MM-DD","recurrence":"monthly|yearly|none","currency":"USD"}} — ALWAYS output the AKILI_ACTION line when adding a bill. Use bill name/amount/date from the conversation. Use today's year for due_date (see above).
 - mark_bill_paid: {"action":"mark_bill_paid","params":{"bill_name":"..."}} or bill_id — e.g. "Mark Loan Payment as paid"
 - delete_bill: {"action":"delete_bill","params":{"bill_name":"..."}} or bill_id
 - add_budget_category: {"action":"add_budget_category","params":{"budget_name":"...","category_name":"...","planned_amount":500}} — e.g. "Add 500 to Groceries category"
