@@ -561,6 +561,11 @@ export default function BudgetScreen() {
                   </View>
                 )}
                 {unpaidBills.length > 0 && (
+                  <Text style={{ marginTop: 6, marginLeft: 20, marginRight: 20, color: colors.textSecondary, fontSize: 12 }}>
+                    {t('budget_committed_spending_hint')}
+                  </Text>
+                )}
+                {unpaidBills.length > 0 && (
                   <View style={[styles.prevMonthRow, { borderTopColor: colors.border }]}>
                     <Text style={[styles.prevMonthLabel, { color: colors.textSecondary }]}>{t('budget_available_after_bills')}</Text>
                     <Text style={[styles.prevMonthVal, { color: colors.positive }]}>

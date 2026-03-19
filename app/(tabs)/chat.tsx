@@ -438,31 +438,113 @@ export default function ChatScreen() {
           }
         }
         if (actionsToRun.length > 0 && user?.id) {
+          const WRITE_CONFIRM_ACTIONS = new Set([
+            'link_budget',
+            'add_bill',
+            'mark_bill_paid',
+            'delete_bill',
+            'add_transaction',
+            'create_account',
+            'update_account',
+            'delete_account',
+            'delete_transaction',
+            'delete_all_accounts',
+            'delete_budget',
+          ]);
+
+          const formatError = (action: string, err?: string) => {
+            const e = String(err ?? '');
+            const lower = e.toLowerCase();
+            if (lower.includes('free plan') || lower.includes('limit reached') || lower.includes('reached')) {
+              return `This needs an upgrade (plan/limit reached). Try Premium to continue.`;
+            }
+            if (lower.includes('account not found') || lower.includes('account')) {
+              return `I couldn't find that account. Use the exact name from the Accounts tab.`;
+            }
+            if (lower.includes('budget not found')) {
+              return `I couldn't find the budget. Pick it from the Budget tab or tell me its exact name.`;
+            }
+            if (lower.includes('transaction') && lower.includes('not found')) {
+              return `I couldn't find that transaction. Tell me which one (or its date/note).`;
+            }
+            return e || 'Unknown error';
+          };
+
+          const needsConfirm = actionsToRun.some((a) => WRITE_CONFIRM_ACTIONS.has(a.action));
+          let didConfirm = true;
+          if (needsConfirm) {
+            const summary = actionsToRun
+              .map(({ action, params }) => {
+                const p: any = params ?? {};
+                if (action === 'link_budget') {
+                  const budgetName = p.budget_name ?? 'the selected budget';
+                  const accountName = p.account_name ?? (p.unlink ? 'unlink' : 'an account');
+                  return `• Link "${budgetName}" to "${accountName}"`;
+                }
+                if (action === 'add_bill') {
+                  return `• Add bill "${p.name ?? 'Bill'}": ${p.currency ?? 'KES'} ${Number(p.amount ?? 0).toLocaleString()} due ${p.due_date ?? ''} (${p.recurrence ?? 'monthly'})`;
+                }
+                if (action === 'mark_bill_paid') return `• Mark bill "${p.bill_name ?? p.bill ?? 'bill'}" as paid`;
+                if (action === 'delete_bill') return `• Delete bill "${p.bill_name ?? 'bill'}"`;
+                if (action === 'add_transaction') {
+                  const typeLabel = p.type ? String(p.type).replace('_', ' ') : 'transaction';
+                  return `• Add ${typeLabel} ${p.currency ? '' : ''}${p.amount ? `${p.amount}` : ''} for "${p.account_name ?? ''}"`;
+                }
+                if (action === 'create_account') {
+                  return `• Create account "${p.name ?? 'Account'}" (${p.account_type ?? 'other'})`;
+                }
+                if (action === 'update_account') {
+                  return `• Update account "${p.name ?? p.account_name ?? 'Account'}"`;
+                }
+                if (action === 'delete_account') return `• Delete account "${p.account_name ?? 'Account'}"`;
+                if (action === 'delete_transaction') return `• Delete transaction "${p.transaction_id ?? 'id'}"`;
+                if (action === 'delete_budget') return `• Delete budget "${p.budget_name ?? 'budget'}"`;
+                if (action === 'delete_all_accounts') return `• Delete all accounts`;
+                return `• ${action}`;
+              })
+              .join('\n');
+
+            didConfirm = await new Promise<boolean>((resolve) => {
+              Alert.alert(
+                'Confirm changes',
+                `Akili is about to make these updates:\n\n${summary}\n\nProceed?`,
+                [
+                  { text: t('cancel') ?? 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+                  { text: 'Confirm', style: 'default', onPress: () => resolve(true) },
+                ]
+              );
+            });
+          }
+
+          if (!didConfirm) {
+            reply = 'Cancelled — no changes were made.';
+          } else {
           const results: string[] = [];
           const profileIsPremium = ctx?.data?.profile?.subscription_tier === 'premium';
           let shouldNavigateToBudget = false;
           let didShowLinkPopup = false;
-          for (const { action, params } of actionsToRun) {
-            const result = await executeAkiliAction(user.id, action as any, params, { isPremium: isPremium || profileIsPremium });
-            if (action === 'update_profile' && result.success) await refreshProfile();
-            if (action === 'link_budget' && result.success) shouldNavigateToBudget = true;
-            if (action === 'link_budget' && result.success && !didShowLinkPopup) {
-              didShowLinkPopup = true;
-              Alert.alert('Success', String(result.message ?? 'Budget linked successfully.'));
+            for (const { action, params } of actionsToRun) {
+              const result = await executeAkiliAction(user.id, action as any, params, { isPremium: isPremium || profileIsPremium });
+              if (action === 'update_profile' && result.success) await refreshProfile();
+              if (action === 'link_budget' && result.success) shouldNavigateToBudget = true;
+              if (action === 'link_budget' && result.success && !didShowLinkPopup) {
+                didShowLinkPopup = true;
+                Alert.alert('Success', String(result.message ?? 'Budget linked successfully.'));
+              }
+              results.push(result.success ? `✓ ${String(result.message ?? '')}` : `✕ ${formatError(action, result.error)}`);
             }
-            results.push(result.success ? `✓ ${String(result.message ?? '')}` : `✕ ${String(result.error ?? '')}`);
-          }
-          const resultText = results.join('\n');
-          reply = parsed.cleanReply
-            ? `${parsed.cleanReply}\n\n${resultText}`
-            : resultText;
+            const resultText = results.join('\n');
+            reply = parsed.cleanReply
+              ? `${parsed.cleanReply}\n\n${resultText}`
+              : resultText;
 
-          // Ensure the Budget tab reflects the new bank_account_id immediately.
-          // Without this, React state can stay stale if the user switches tabs quickly.
-          if (shouldNavigateToBudget) {
-            setTimeout(() => {
-              router.push('/(tabs)/budget');
-            }, 250);
+            // Ensure the Budget tab reflects the new bank_account_id immediately.
+            // Without this, React state can stay stale if the user switches tabs quickly.
+            if (shouldNavigateToBudget) {
+              setTimeout(() => {
+                router.push('/(tabs)/budget');
+              }, 250);
+            }
           }
         }
       }
