@@ -74,6 +74,11 @@ export default function BudgetShareJoinScreen() {
       <Text style={[styles.title, { color: colors.text }]}>
         {status === 'success' ? (t('budget_share_joined') ?? 'You joined the budget!') : (t('budget_share_error') ?? 'Could not join')}
       </Text>
+      {status === 'success' && (
+        <Text style={[styles.sub, { color: colors.textSecondary, marginTop: 12, marginBottom: 24 }]}>
+          {t('budget_shared_view_only')}
+        </Text>
+      )}
       {message && status === 'error' && (
         <Text style={[styles.sub, { color: colors.textSecondary, marginBottom: 24 }]}>{message}</Text>
       )}

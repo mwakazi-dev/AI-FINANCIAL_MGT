@@ -497,6 +497,16 @@ export default function BudgetScreen() {
 
           {selectedBudget && (
             <>
+              {selectedBudget.user_id !== user?.id && (
+                <View
+                  style={[
+                    styles.sharedNotice,
+                    { backgroundColor: colors.tintMuted + '20', borderColor: colors.tint },
+                  ]}
+                >
+                  <Text style={{ color: colors.tint, fontWeight: '700' }}>{t('budget_shared_view_only')}</Text>
+                </View>
+              )}
               {/* Summary ring card */}
               <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.summaryTop}>
@@ -1168,6 +1178,14 @@ const styles = StyleSheet.create({
   summaryCard: {
     marginHorizontal: 20, borderRadius: 20, borderWidth: 1, padding: 20, marginBottom: 16,
     overflow: 'hidden',
+  },
+  sharedNotice: {
+    marginHorizontal: 20,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: 12,
   },
   summaryTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16, gap: 12 },
   summaryLeft: { flex: 1, minWidth: 0 },

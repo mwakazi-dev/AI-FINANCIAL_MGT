@@ -9,6 +9,7 @@ import {
 import { useLocalSearchParams } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import Colors from '@/constants/Colors';
+import { useLanguage } from '@/contexts/LanguageContext';
 
 type FamilySnapshot = {
   profile: { full_name?: string; currency?: string } | null;
@@ -22,6 +23,7 @@ export default function FamilyShareScreen() {
   const { token } = useLocalSearchParams<{ token: string }>();
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
+  const { t } = useLanguage();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<FamilySnapshot | null>(null);
@@ -81,6 +83,7 @@ export default function FamilyShareScreen() {
       <View style={[styles.hero, { backgroundColor: colors.hero }]}>
         <Text style={[styles.heroLabel, { color: colors.heroText, opacity: 0.8 }]}>{name}</Text>
         <Text style={[styles.heroTitle, { color: colors.heroText }]}>Shared Dashboard</Text>
+        <Text style={[styles.heroSub, { color: colors.heroText, opacity: 0.75 }]}>{t('family_shared_view_only')}</Text>
         <Text style={[styles.heroBalance, { color: colors.heroText }]}>
           {data.currency} {data.total_balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         </Text>
