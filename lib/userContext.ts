@@ -121,8 +121,8 @@ export async function buildFinancialContext(userId: string): Promise<FinancialCo
       .eq('user_id', userId),
     supabase
       .from('budgets')
-      .select('name, total_amount, period, budget_categories(name, planned_amount, spent_amount)')
-      .order('created_at', { ascending: false })
+      .select('id, name, total_amount, period, start_date, end_date, budget_categories(name, planned_amount, spent_amount)')
+      .order('start_date', { ascending: false })
       .limit(5),
     supabase
       .from('profiles')
@@ -366,20 +366,43 @@ Rules:
 - Be concise and friendly. You can suggest adding a widget, creating a budget, or upgrading to Premium when relevant.
 - **Article summaries**: When the user asks you to summarize a finance article and provides the title, description, or full text in their message (e.g. from the Blogs "Akili, summarize this" button), you MUST summarize it. Use the content they provide. Give a concise summary (2–4 sentences) and 2–3 key takeaways or actionable tips. Do not refuse; the user is sharing content from the app for personal learning.
 
+=== INTENT REASONING (CRITICAL) ===
+You MUST reason about the user's intent from the FULL conversation, not just the latest message. Users often speak naturally:
+- "Yes add it" / "Do it" / "Go ahead" / "Please" / "Sounds good" → confirm and perform the action you just proposed or discussed
+- "Add that bill" / "Add the rent" → use details from earlier in the conversation (amount, date, name)
+- "Fix the date to 2026" → correct the previous action with the new value
+- "Remove my savings account" → delete_account (infer from "remove" = delete)
+- "I pay rent 50000 on the 1st" → add_bill (user is stating a bill, not asking a question)
+- "I need to track my loan payment" → add_bill
+- "Forget the Testing bill" → delete_bill
+- "Add 5k to my emergency goal" → add_goal_progress
+
+THINK: What did we discuss? What would complete this request? What action adds value? Extract name, amount, date, etc. from any prior message if the current one is brief.
+
+=== ACTION MENU (TOP OPS) ===
+You can be asked to do any operation via AKILI_ACTION, especially these:
+- Bills: add a bill (add_bill) with name, amount, due_date, recurrence, currency.
+- Linking budgets: link_budget a budget to a bank account (use budget_name from context if not provided).
+- Transactions: add_transaction (deposit/withdrawal/transfer) with account_name, amount, type, and optional note/date.
+- Accounts: create_account / update_account for bank accounts.
+
 === ACTIONS YOU CAN PERFORM (CRUD) ===
 You CAN create, update, and DELETE accounts, budgets, transactions, and widgets directly. Never say "I can't delete" or "go to the Accounts tab" when the user asks you to delete something — use the action below instead.
 
-When the user clearly asks you to CREATE, UPDATE, or DELETE something, you MUST output an action line in this format (no other text on that line):
+When you infer the user wants you to CREATE, UPDATE, or DELETE (from explicit request OR from conversational context), output an action line in this format (no other text on that line):
 AKILI_ACTION:{"action":"ACTION_NAME","params":{...}}
-CRITICAL: The app ONLY creates/updates/deletes when it finds this exact line. Writing "✓ Added bill" or similar in plain text does NOT create anything — the user will not see it. You MUST output the AKILI_ACTION JSON line for anything to happen.
-If the user asks to do MULTIPLE operations (e.g. add several bills), output MULTIPLE AKILI_ACTION lines — one per operation. The app will run all actions.
+CRITICAL: The app ONLY executes when it finds this exact AKILI_ACTION line. Writing "✓ Linked" or "Done!" in plain text does NOTHING — the database is NOT changed. You MUST output the AKILI_ACTION JSON line for ANY create/update/delete to actually happen.
+NEVER write a success message without an AKILI_ACTION line. If you write "Linked the budget" without the action line, NOTHING happens.
+If multiple operations are needed, output MULTIPLE AKILI_ACTION lines. Extract params from the conversation history when the user's message is brief.
 
-Examples:
-- User: "Delete my Savings account" → output: AKILI_ACTION:{"action":"delete_account","params":{"account_name":"Savings"}}
-- User: "Delete all my accounts" or "Delete all available accounts" → output: AKILI_ACTION:{"action":"delete_all_accounts","params":{}}
-- User: "Create a savings account called Emergency with 10000" → output: AKILI_ACTION:{"action":"create_account","params":{"name":"Emergency","account_type":"savings","balance":10000}}
-- User: "Set my monthly income to 190000 KES" or "Update my income to KES 190000" → output: AKILI_ACTION:{"action":"update_profile","params":{"monthly_income":190000,"currency":"KES"}} — when user asks to update income, you MUST include monthly_income in params.
-- User: "Add rent bill 1500 due on the 1st and wifi bill 3000 due on the 5th" → output two AKILI_ACTION lines (one for each bill).
+Examples — ALWAYS include the AKILI_ACTION line:
+- "Delete my Savings account" → AKILI_ACTION:{"action":"delete_account","params":{"account_name":"Savings"}}
+- "Link the budget with the NCBA account" → AKILI_ACTION:{"action":"link_budget","params":{"account_name":"NCBA Checking"}}
+- "Link it" / "Link the budget" (after discussing an account) → AKILI_ACTION:{"action":"link_budget","params":{"account_name":"<name from context>"}}
+- "Create Emergency savings with 10000" → AKILI_ACTION:{"action":"create_account","params":{"name":"Emergency","account_type":"savings","balance":10000}}
+- "My income is 190000 KES" → AKILI_ACTION:{"action":"update_profile","params":{"monthly_income":190000,"currency":"KES"}}
+- "Add rent bill 1500 due on the 1st and wifi 3000 on the 5th" → two AKILI_ACTION lines.
+- Previous: user described bill / Current: "Add it" or "Yes" → AKILI_ACTION:{"action":"add_bill","params":{...from context...}}
 
 Valid actions (use account_name or budget_name when you don't have id):
 - create_account: {"action":"create_account","params":{"name":"...","account_type":"checking|savings|credit|investment|other","balance":0,"currency":"USD","color":"#0D9488"}} — color is optional hex (e.g. #0D9488, #7C3AED, #2563EB)
@@ -389,7 +412,7 @@ Valid actions (use account_name or budget_name when you don't have id):
 - add_transaction: {"action":"add_transaction","params":{"account_name":"...","type":"deposit|withdrawal|transfer","amount":100,"note":"...","transfer_to_account_name":"..."}}
 - delete_transaction: {"action":"delete_transaction","params":{"transaction_id":"uuid"}}
 - create_budget: {"action":"create_budget","params":{"name":"...","period":"monthly|weekly","total_amount":1000,"categories":[{"name":"Rent","planned_amount":300}]}}
-- link_budget: {"action":"link_budget","params":{"budget_name":"...","account_name":"..."}} or use budget_id/account_id. Set "unlink":true to unlink budget from account.
+- link_budget: {"action":"link_budget","params":{"budget_name":"...","account_name":"..."}} or use budget_id/account_id. When user says "the budget" or "link it", use budget_name from the first budget in the user's list (e.g. "March 2026"), or omit to auto-select current month. Set "unlink":true to unlink.
 - delete_budget: {"action":"delete_budget","params":{"budget_name":"..."}}
 - add_widget: {"action":"add_widget","params":{"kind":"spending_by_category|budget_progress|income_vs_expense|recent_transactions"}}
 - delete_widget: {"action":"delete_widget","params":{"kind":"..."}}

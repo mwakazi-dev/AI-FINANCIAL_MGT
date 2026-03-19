@@ -159,7 +159,7 @@ async function getBudgetByIdOrName(_userId: string, id?: string, name?: string):
   return null;
 }
 
-/** Get the active budget for today (start_date <= today <= end_date). */
+/** Get the active budget for today. Prefer current month (start_date desc) over yearly budgets. */
 async function getActiveBudgetForToday(userId: string): Promise<{ id: string; start_date: string; end_date: string } | null> {
   const today = new Date().toISOString().slice(0, 10);
   const { data: list } = await (supabase as any)
@@ -167,7 +167,7 @@ async function getActiveBudgetForToday(userId: string): Promise<{ id: string; st
     .select('id, start_date, end_date')
     .eq('user_id', userId)
     .lte('start_date', today)
-    .order('end_date', { ascending: false });
+    .order('start_date', { ascending: false });
   const budgets = (list ?? []) as { id: string; start_date: string; end_date: string | null }[];
   const active = budgets.find((b) => !b.end_date || b.end_date >= today);
   if (!active) return null;
@@ -318,20 +318,36 @@ export async function executeAkiliAction(
 
       case 'link_budget': {
         const p = params as AkiliParams['link_budget'];
-        const budget = await getBudgetByIdOrName(userId, p?.budget_id, p?.budget_name);
-        if (!budget) return { success: false, message: '', error: 'Budget not found' };
+        let budget = await getBudgetByIdOrName(userId, p?.budget_id, p?.budget_name);
+        if (!budget) {
+          const active = await getActiveBudgetForToday(userId);
+          if (active) {
+            const { data } = await (supabase as any).from('budgets').select('id, name').eq('id', active.id).single();
+            budget = data;
+          }
+        }
+        if (!budget) return { success: false, message: '', error: 'Budget not found. Specify a budget name or create one first.' };
+        let account: { id: string; name: string } | null = null;
         let accountId: string | null = null;
         if (!p?.unlink && (p?.account_id || p?.account_name)) {
-          const account = await getAccountByIdOrName(userId, p.account_id, p.account_name);
+          account = await getAccountByIdOrName(userId, p.account_id, p.account_name);
           if (!account) return { success: false, message: '', error: 'Account not found' };
           accountId = account.id;
         }
-        const { error } = await (supabase as any)
+        const { data: updated, error } = await (supabase as any)
           .from('budgets')
           .update({ bank_account_id: accountId })
-          .eq('id', budget.id);
+          .eq('id', budget.id)
+          .select('id, bank_account_id')
+          .maybeSingle();
         if (error) return { success: false, message: '', error: error.message };
-        return { success: true, message: accountId ? `Budget "${budget.name}" linked to account.` : `Budget "${budget.name}" unlinked from account.` };
+        if (!updated) return { success: false, message: '', error: 'Budget could not be updated (no access or not found)' };
+        return {
+          success: true,
+          message: accountId
+            ? `Budget "${budget.name}" linked to account "${account?.name ?? p.account_name ?? ''}".`
+            : `Budget "${budget.name}" unlinked from account.`,
+        };
       }
 
       case 'delete_budget': {
@@ -631,18 +647,26 @@ export async function executeAkiliAction(
 
 const AKILI_ACTION_PREFIX = 'AKILI_ACTION:';
 
+const CONFIRM_TRIGGERS = /^(yes|yeah|yep|ok|okay|do\s*it|add\s*it|add\s*that|sounds\s*good|go\s*ahead|please|sure|correct|fix\s*it)$/i;
+
 /**
  * Fallback: parse user message (and optionally recent messages) for bill-add intent when AI didn't output AKILI_ACTION.
- * Handles patterns like "add bill Testing amount 3000 KES due 2026-03-25 recurring" and "Add the bill again" (from context).
+ * Handles: explicit "add bill X 3000 KES..." and contextual "Add it" / "Yes" after user described a bill earlier.
  */
 export function tryParseBillFromUserMessage(
   userMessage: string,
   recentMessages?: { role: string; content: string }[]
 ): { name: string; amount: number; due_date: string; recurrence: BillRecurrence; currency: string } | null {
-  const allRecent = (recentMessages ?? []).map((m) => m.content);
-  const toSearch = [userMessage, ...allRecent.slice(-5)];
+  const list = recentMessages ?? [];
+  const recentUser = list.filter((m) => m.role === 'user').map((m) => m.content);
+  const toSearch = [userMessage, ...recentUser.slice(-4)];
   for (const msg of toSearch) {
     const parsed = tryParseSingleMessage(msg);
+    if (parsed) return parsed;
+  }
+  if (CONFIRM_TRIGGERS.test(userMessage.trim()) && recentUser.length > 0) {
+    const merged = recentUser.slice(-2).join(' ');
+    const parsed = tryParseSingleMessage(merged);
     if (parsed) return parsed;
   }
   return null;
@@ -687,6 +711,255 @@ function tryParseSingleMessage(userMessage: string): { name: string; amount: num
     dueDate = today.toISOString().slice(0, 10);
   }
   return { name, amount, due_date: dueDate, recurrence, currency };
+}
+
+const QUOTE_NORMALIZER = (s: string) =>
+  s.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\u00A0/g, ' ');
+
+function parseNumberLoose(s: string): number | null {
+  const normalized = s.replace(/,/g, '').trim();
+  const num = parseFloat(normalized);
+  return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * Local fallback: parse account creation from messages like
+ * "Add account NCBA Checking as checking with balance 0 KES".
+ */
+export function tryParseCreateAccountFromUserMessage(
+  userMessage: string,
+  recentMessages?: { role: string; content: string }[],
+  knownAccounts?: { name: string }[]
+): AkiliParams['create_account'] | null {
+  const all = [userMessage, ...(recentMessages ?? []).map((m) => m.content).slice(-3)]
+    .map(QUOTE_NORMALIZER)
+    .join(' ');
+  const lower = all.toLowerCase();
+  if (!/add\s+account|create\s+account|new\s+account/i.test(all)) return null;
+
+  const nameMatch =
+    all.match(/account\s+["“”']?([^"“”'\n]+?)["“”']?\s*(?:as|with|for|$)/i) ??
+    all.match(/create\s+account\s+["“”']?([^"“”'\n]+?)["“”']?/i);
+  const typeMatch = all.match(/\b(checking|savings|credit|investment|other)\b/i);
+  const balanceMatch = all.match(/balance\s*[:\s]+([\d,]+(?:\.\d+)?)/i) ?? all.match(/\bwith\s+balance\s+([\d,]+(?:\.\d+)?)/i);
+  const currencyMatch = all.match(/\b(KES|USD|EUR|GBP)\b/i);
+
+  const name = nameMatch?.[1]?.trim();
+  if (!name || name.length < 2) return null;
+
+  const knownName = (knownAccounts ?? [])
+    .map((a) => QUOTE_NORMALIZER(a.name))
+    .find((a) => a.toLowerCase() === name.toLowerCase() || lower.includes(a.toLowerCase()));
+
+  const balance = balanceMatch ? parseNumberLoose(balanceMatch[1] ?? '') : null;
+  const currency = currencyMatch?.[1]?.toUpperCase() ?? undefined;
+  const account_type = typeMatch?.[1] ? (typeMatch[1].toLowerCase() as any) : 'other';
+
+  return {
+    name: knownName ?? name,
+    account_type,
+    balance: balance ?? 0,
+    currency,
+  } as AkiliParams['create_account'];
+}
+
+/**
+ * Local fallback: parse a transaction from messages like
+ * "Add a withdrawal 3000 KES from NCBA Checking on 2026-03-25 note Rent".
+ */
+export function tryParseTransactionFromUserMessage(
+  userMessage: string,
+  recentMessages?: { role: string; content: string }[],
+  knownAccounts?: { id?: string; name: string }[]
+): AkiliParams['add_transaction'] | null {
+  const all = [userMessage, ...(recentMessages ?? []).map((m) => m.content).slice(-3)]
+    .map(QUOTE_NORMALIZER)
+    .join(' ');
+  const lower = all.toLowerCase();
+
+  const isAddTx = /add\s+(a\s+)?(deposit|withdrawal|transfer)|record\s+(a\s+)?(deposit|withdrawal|transfer)/i.test(all)
+    || /(deposit|withdrawal|transfer)\b/i.test(all);
+  if (!isAddTx) return null;
+
+  let type: TransactionType | null = null;
+  if (/withdrawal/i.test(lower)) type = 'withdrawal';
+  else if (/deposit/i.test(lower)) type = 'deposit';
+  else if (/transfer/i.test(lower)) type = 'transfer';
+  if (!type) return null;
+
+  const amountMatch =
+    all.match(/(?:amount|kes|usd|eur|gbp)[:\s]+([\d,]+(?:\.\d+)?)/i) ??
+    all.match(/(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(KES|USD|EUR|GBP)?/i);
+  const amount = amountMatch ? parseNumberLoose(amountMatch[1] ?? '') : null;
+  if (!amount || amount <= 0) return null;
+
+  const dateMatch = all.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  const date = dateMatch?.[1] ?? new Date().toISOString().slice(0, 10);
+
+  const noteMatch = all.match(/\bnote\b[:\s]+(.+?)(?:\s+\bon\s+\d{4}-\d{2}-\d{2}\b|\s+\bfrom\b|\s+\bto\b|$)/i);
+  const note = noteMatch?.[1]?.trim() || undefined;
+
+  let fromName: string | null = null;
+  let toName: string | null = null;
+
+  if (type === 'transfer') {
+    const transferMatch = all.match(/\btransfer\b.*\bfrom\b\s+["“”']?([^"“”'\n]+?)["“”']?.*\bto\b\s+["“”']?([^"“”'\n]+?)["“”']?/i);
+    fromName = transferMatch?.[1]?.trim() ?? null;
+    toName = transferMatch?.[2]?.trim() ?? null;
+  } else {
+    const fromMatch = all.match(/\bfrom\b\s+["“”']?([^"“”'\n]+?)["“”']?(?:\s+\bon\b|\s+\bwith\b|$)/i);
+    fromName = fromMatch?.[1]?.trim() ?? null;
+  }
+
+  if (!fromName || fromName.length < 2) return null;
+
+  const accountName = (knownAccounts ?? [])
+    .map((a) => ({ name: QUOTE_NORMALIZER(a.name), id: a.id }))
+    .find((a) => a.name.toLowerCase() === fromName!.toLowerCase() || lower.includes(a.name.toLowerCase()))
+    ?.name ?? fromName;
+
+  return {
+    account_name: accountName,
+    type,
+    amount,
+    note,
+    date,
+    ...(type === 'transfer' && toName && toName.length > 1
+      ? { transfer_to_account_name: toName }
+      : {}),
+  } as AkiliParams['add_transaction'];
+}
+
+/**
+ * Fallback: infer action from the AI reply + user message when the model forgets to emit AKILI_ACTION.
+ * Covers link_budget, delete_account, delete_bill, mark_bill_paid, and other common intents.
+ */
+export function tryInferActionFromReply(
+  aiReply: string,
+  userMessage: string,
+  recentMessages?: { role: string; content: string }[],
+  context?: { accounts?: { name: string }[]; budgets?: { name: string }[] }
+): ParsedAkiliAction[] {
+  const actions: ParsedAkiliAction[] = [];
+  const normalizeQuotes = (s: string) =>
+    s.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\u00A0/g, ' ');
+
+  const userNorm = normalizeQuotes(userMessage);
+  const aiNorm = normalizeQuotes(aiReply);
+
+  const combined = `${userNorm} ${aiNorm}`.toLowerCase();
+  const recentUser = (recentMessages ?? [])
+    .filter((m) => m.role === 'user')
+    .map((m) => normalizeQuotes(m.content))
+    .slice(-4);
+  const allText = [userNorm, ...recentUser, aiNorm].join(' ');
+  const allLower = allText.toLowerCase();
+
+  // Resolve names from context first (more reliable than regex, and handles curly quotes).
+  const knownAccounts = (context?.accounts ?? []).map((a) => normalizeQuotes(a.name)).filter(Boolean);
+  const knownBudgets = (context?.budgets ?? []).map((b) => normalizeQuotes(b.name)).filter(Boolean);
+
+  if (/link.*(budget|the budget).*(account|ncba|equity|mpesa|kcb|stanbic|coop|absa)/i.test(allText) ||
+      /link.*(account|ncba|equity|mpesa|kcb|stanbic|coop|absa).*(budget|the budget)/i.test(allText)) {
+    let accountName: string | null = null;
+    for (const a of knownAccounts) {
+      const aLower = a.toLowerCase();
+      if (aLower.length > 2 && allLower.includes(aLower)) {
+        accountName = a;
+        break;
+      }
+    }
+
+    let budgetName: string | null = null;
+    for (const b of knownBudgets) {
+      const bLower = b.toLowerCase();
+      if (bLower.length > 2 && allLower.includes(bLower)) {
+        budgetName = b;
+        break;
+      }
+    }
+
+    // Fallback regex only if we couldn't resolve from context.
+    if (!accountName) {
+      const accMatch =
+        allText.match(
+          /(?:with\s+(?:the\s+)?|to\s+(?:the\s+)?|link\s+(?:the\s+)?)?["“”']?([A-Z][A-Za-z0-9 ]+?)["“”']?\s*(?:account|$)/i
+        ) ?? allText.match(/(?:account\s*(?:called|named)?\s*)["“”']?([A-Z][A-Za-z0-9 ]+?)["“”']?/i);
+      accountName = accMatch?.[1]?.replace(/\b(the|my|with|to|link|account)\b/gi, '').trim() ?? null;
+
+      if (!budgetName) {
+        const budgetMatch = allText.match(/budget\s*(?:called|named)?\s*["“”']([^"“”']+)["“”']?/i);
+        budgetName = budgetMatch?.[1]?.trim() ?? null;
+      }
+    }
+
+    if (accountName && accountName.length > 1) {
+      actions.push({
+        action: 'link_budget',
+        params: {
+          account_name: accountName,
+          ...(budgetName ? { budget_name: budgetName.trim() } : {}),
+        } as AkiliParams['link_budget'],
+      });
+    }
+  }
+
+  if (actions.length === 0 && /delet|remov|unlink/i.test(combined) && /account/i.test(combined)) {
+    const nameMatch = allText.match(/(?:delete|remove)\s+(?:my\s+)?[""]?([A-Za-z0-9 ]+?)[""]?\s*account/i)
+      ?? allText.match(/account\s+[""]?([A-Za-z0-9 ]+?)[""]?/i);
+    if (nameMatch?.[1]) {
+      const name = nameMatch[1].replace(/\b(the|my)\b/gi, '').trim();
+      if (name.length > 1) {
+        actions.push({ action: 'delete_account', params: { account_name: name } as AkiliParams['delete_account'] });
+      }
+    }
+  }
+
+  if (actions.length === 0 && /mark.*paid|paid.*bill/i.test(combined)) {
+    const nameMatch = allText.match(/(?:mark|pay)\s+(?:the\s+)?[""]?([A-Za-z0-9 ]+?)[""]?\s*(?:as\s+)?paid/i)
+      ?? allText.match(/bill\s+[""]?([A-Za-z0-9 ]+?)[""]?\s*(?:as\s+)?paid/i);
+    if (nameMatch?.[1]) {
+      const name = nameMatch[1].replace(/\b(the|my|bill)\b/gi, '').trim();
+      if (name.length > 1) {
+        actions.push({ action: 'mark_bill_paid', params: { bill_name: name } as AkiliParams['mark_bill_paid'] });
+      }
+    }
+  }
+
+  if (actions.length === 0 && /delet|remov/i.test(combined) && /bill/i.test(combined)) {
+    const nameMatch = allText.match(/(?:delete|remove)\s+(?:the\s+)?(?:my\s+)?[""]?([A-Za-z0-9 ]+?)[""]?\s*bill/i)
+      ?? allText.match(/bill\s+[""]?([A-Za-z0-9 ]+?)[""]?/i);
+    if (nameMatch?.[1]) {
+      const name = nameMatch[1].replace(/\b(the|my)\b/gi, '').trim();
+      if (name.length > 1) {
+        actions.push({ action: 'delete_bill', params: { bill_name: name } as AkiliParams['delete_bill'] });
+      }
+    }
+  }
+
+  if (actions.length === 0 && /delet|remov/i.test(combined) && /budget/i.test(combined)) {
+    const nameMatch = allText.match(/(?:delete|remove)\s+(?:the\s+)?(?:my\s+)?[""]?([A-Za-z0-9 ]+?)[""]?\s*budget/i)
+      ?? allText.match(/budget\s+[""]?([A-Za-z0-9 ]+?)[""]?/i);
+    if (nameMatch?.[1]) {
+      const name = nameMatch[1].replace(/\b(the|my)\b/gi, '').trim();
+      if (name.length > 1) {
+        actions.push({ action: 'delete_budget', params: { budget_name: name } as AkiliParams['delete_budget'] });
+      }
+    }
+  }
+
+  if (actions.length === 0 && /unlink/i.test(combined) && /budget/i.test(combined)) {
+    const budgetMatch = allText.match(/budget\s*(?:called|named)?\s*[""]([^""]+)[""]?/i);
+    actions.push({
+      action: 'link_budget',
+      params: {
+        unlink: true,
+        ...(budgetMatch?.[1] ? { budget_name: budgetMatch[1].trim() } : {}),
+      } as AkiliParams['link_budget'],
+    });
+  }
+
+  return actions;
 }
 
 export type ParsedAkiliAction = { action: AkiliAction; params: AkiliParams[keyof AkiliParams] };

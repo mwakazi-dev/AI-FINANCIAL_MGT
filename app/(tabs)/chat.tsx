@@ -21,7 +21,14 @@ import { parseAddWidgetIntent, createWidget, getWidgetTitle } from '@/lib/dashbo
 import { checkAiMessageLimit, checkWidgetLimit, getSubscriptionStatus } from '@/lib/subscription';
 import UpgradeModal from '@/components/UpgradeModal';
 import { buildFinancialContext, handleLocalQuery } from '@/lib/userContext';
-import { parseAllAkiliActions, executeAkiliAction, tryParseBillFromUserMessage } from '@/lib/akiliTools';
+import {
+  parseAllAkiliActions,
+  executeAkiliAction,
+  tryParseBillFromUserMessage,
+  tryInferActionFromReply,
+  tryParseCreateAccountFromUserMessage,
+  tryParseTransactionFromUserMessage,
+} from '@/lib/akiliTools';
 import { useSubscription } from '@/contexts/SubscriptionContext';
 import { useExternalBlog } from '@/contexts/ExternalBlogContext';
 import {
@@ -46,6 +53,10 @@ const AGENT_COLOR = '#0D9488';
 const SUGGESTIONS = [
   { icon: '💳', text: "What's my balance?" },
   { icon: '📊', text: 'Create a budget for me' },
+  { icon: '🔔', text: 'Add bill Rent 3000 KES due 2026-03-25 recurring' },
+  { icon: '🔗', text: 'Link budget March 2026 to NCBA Checking' },
+  { icon: '💸', text: 'Add a withdrawal 3000 KES from NCBA Checking on 2026-03-25 note Rent' },
+  { icon: '🏦', text: 'Add account NCBA Checking as checking with balance 0 KES' },
   { icon: '📈', text: 'Investment advice' },
   { icon: '🏠', text: 'Help me plan for rent' },
 ];
@@ -383,25 +394,76 @@ export default function ChatScreen() {
 
         const parsed = parseAllAkiliActions(reply);
         let actionsToRun: { action: string; params: Record<string, unknown> }[] = parsed.actions;
-        if (actionsToRun.length === 0 && user?.id) {
+        if (user?.id) {
           const recent = history.map((m) => ({ role: m.role, content: m.content }));
-          const fallback = tryParseBillFromUserMessage(text, recent);
-          if (fallback) {
-            actionsToRun = [{ action: 'add_bill', params: fallback }];
+          const inferred = tryInferActionFromReply(
+            reply,
+            text,
+            recent,
+            ctx?.data ? { accounts: ctx.data.accounts, budgets: ctx.data.budgets } : undefined
+          );
+          const inferredLinkBudgets = inferred.filter((a) => a.action === 'link_budget');
+
+          // If user is requesting a budget link but the model didn't emit AKILI_ACTION,
+          // run the inferred link_budget anyway (prevents "fake ✓" text).
+          if (inferredLinkBudgets.length > 0 && !actionsToRun.some((a) => a.action === 'link_budget')) {
+            actionsToRun = inferredLinkBudgets.map((a) => ({
+              action: a.action,
+              params: a.params as Record<string, unknown>,
+            }));
+          } else if (actionsToRun.length === 0) {
+            // Bills fallback remains as a last resort.
+            const fallback = tryParseBillFromUserMessage(text, recent);
+            if (fallback) {
+              actionsToRun = [{ action: 'add_bill', params: fallback }];
+            } else {
+              const accFallback = tryParseCreateAccountFromUserMessage(
+                text,
+                recent,
+                ctx?.data?.accounts ?? []
+              );
+              if (accFallback) {
+                actionsToRun = [{ action: 'create_account', params: accFallback }];
+              } else {
+                const txFallback = tryParseTransactionFromUserMessage(
+                  text,
+                  recent,
+                  ctx?.data?.accounts ?? []
+                );
+                if (txFallback) {
+                  actionsToRun = [{ action: 'add_transaction', params: txFallback }];
+                }
+              }
+            }
           }
         }
         if (actionsToRun.length > 0 && user?.id) {
           const results: string[] = [];
           const profileIsPremium = ctx?.data?.profile?.subscription_tier === 'premium';
+          let shouldNavigateToBudget = false;
+          let didShowLinkPopup = false;
           for (const { action, params } of actionsToRun) {
             const result = await executeAkiliAction(user.id, action as any, params, { isPremium: isPremium || profileIsPremium });
             if (action === 'update_profile' && result.success) await refreshProfile();
+            if (action === 'link_budget' && result.success) shouldNavigateToBudget = true;
+            if (action === 'link_budget' && result.success && !didShowLinkPopup) {
+              didShowLinkPopup = true;
+              Alert.alert('Success', String(result.message ?? 'Budget linked successfully.'));
+            }
             results.push(result.success ? `✓ ${String(result.message ?? '')}` : `✕ ${String(result.error ?? '')}`);
           }
           const resultText = results.join('\n');
           reply = parsed.cleanReply
             ? `${parsed.cleanReply}\n\n${resultText}`
             : resultText;
+
+          // Ensure the Budget tab reflects the new bank_account_id immediately.
+          // Without this, React state can stay stale if the user switches tabs quickly.
+          if (shouldNavigateToBudget) {
+            setTimeout(() => {
+              router.push('/(tabs)/budget');
+            }, 250);
+          }
         }
       }
 
