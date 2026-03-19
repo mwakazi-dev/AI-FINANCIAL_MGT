@@ -50,6 +50,18 @@ const AGENT_NAME = 'Akili';
 // tagline is now provided by t('akili_tagline') which respects language choice
 const AGENT_COLOR = '#0D9488';
 
+type ActionCenterEntry = {
+  id: string;
+  at: string;
+  action: string;
+  label: string;
+  undo?: {
+    action: string;
+    params: Record<string, unknown>;
+    label?: string;
+  };
+};
+
 const SUGGESTIONS = [
   { icon: '💳', text: "What's my balance?" },
   { icon: '📊', text: 'Create a budget for me' },
@@ -148,6 +160,8 @@ export default function ChatScreen() {
   const [messages, setMessages] = useState<ChatMessageType[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [actionCenter, setActionCenter] = useState<ActionCenterEntry[]>([]);
+  const [undoing, setUndoing] = useState(false);
   const [pendingBudget, setPendingBudget] = useState<PendingBudget | null>(null);
   const [savingBudget, setSavingBudget] = useState(false);
   const [budgetSaved, setBudgetSaved] = useState(false);
@@ -249,6 +263,7 @@ export default function ChatScreen() {
 
   const startNewSession = async () => {
     setPendingBudget(null); setBudgetSaved(false);
+    setActionCenter([]);
     if (!canPersist || !user?.id) { setCurrentSessionId('local'); setMessages([]); return; }
     const { data, error } = await (supabase.from('chat_sessions') as any)
       .insert({ user_id: user.id, title: 'New chat' }).select('id').single();
@@ -274,6 +289,7 @@ export default function ChatScreen() {
             setSessions([]);
             setCurrentSessionId(null);
             setMessages([]);
+            setActionCenter([]);
             setPendingBudget(null);
             setBudgetSaved(false);
             loadSessions();
@@ -284,6 +300,74 @@ export default function ChatScreen() {
   }, [canPersist, user?.id, sessions.length, t]);
 
   const appendMessage = (msg: ChatMessageType) => setMessages((prev) => [...prev, msg]);
+
+  const humanizeAction = (action: string, params: Record<string, unknown> | undefined) => {
+    const p = params ?? {};
+    if (action === 'link_budget') return p.unlink ? 'Unlinked budget' : 'Linked budget to account';
+    if (action === 'add_bill') return 'Added bill';
+    if (action === 'mark_bill_paid') return 'Marked bill paid';
+    if (action === 'revert_bill_paid') return 'Reverted bill to unpaid';
+    if (action === 'add_transaction') {
+      const type = String(p.type ?? '');
+      if (type === 'withdrawal') return 'Added withdrawal';
+      if (type === 'deposit') return 'Added deposit';
+      if (type === 'transfer') return 'Added transfer';
+      return 'Added transaction';
+    }
+    if (action === 'create_account') return 'Created account';
+    if (action === 'delete_transaction') return 'Deleted transaction';
+    if (action === 'delete_account') return 'Deleted account';
+    return action;
+  };
+
+  const formatActionTime = (iso: string) => {
+    try {
+      return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return iso.slice(11, 16);
+    }
+  };
+
+  const undoActionFromEntry = async (entry: ActionCenterEntry) => {
+    if (!user?.id || !entry.undo || undoing) return;
+    setUndoing(true);
+    try {
+      const res = await executeAkiliAction(
+        user.id,
+        entry.undo.action as any,
+        entry.undo.params as any,
+        { isPremium }
+      );
+      if (res.success) {
+        Alert.alert('Undone', String(res.message ?? entry.label));
+        setActionCenter((prev) => prev.filter((e) => e.id !== entry.id));
+
+        if (['link_budget', 'delete_bill', 'revert_bill_paid'].includes(entry.undo.action)) {
+          setTimeout(() => router.push('/(tabs)/budget'), 250);
+        }
+        if (['delete_transaction', 'delete_account'].includes(entry.undo.action)) {
+          setTimeout(() => router.push('/(tabs)/accounts'), 250);
+        }
+
+        const msg: ChatMessageType = {
+          id: '',
+          session_id: currentSessionId ?? 'local',
+          role: 'assistant',
+          content: `↩ ${entry.label} undone.`,
+          metadata: null,
+          created_at: new Date().toISOString(),
+        };
+        appendMessage(msg);
+        if (canPersist && currentSessionId) await persistMessage(currentSessionId, 'assistant', msg.content);
+      } else {
+        Alert.alert(t('error') ?? 'Error', String(res.error ?? 'Undo failed'));
+      }
+    } catch (e) {
+      Alert.alert(t('error') ?? 'Error', (e as Error).message ?? 'Undo failed');
+    } finally {
+      setUndoing(false);
+    }
+  };
 
   const persistMessage = async (sessionId: string, role: string, content: string) => {
     if (!canPersist) return;
@@ -523,6 +607,8 @@ export default function ChatScreen() {
           const profileIsPremium = ctx?.data?.profile?.subscription_tier === 'premium';
           let shouldNavigateToBudget = false;
           let didShowLinkPopup = false;
+          let actionCounter = 0;
+          const entriesToAdd: ActionCenterEntry[] = [];
             for (const { action, params } of actionsToRun) {
               const result = await executeAkiliAction(user.id, action as any, params, { isPremium: isPremium || profileIsPremium });
               if (action === 'update_profile' && result.success) await refreshProfile();
@@ -531,7 +617,24 @@ export default function ChatScreen() {
                 didShowLinkPopup = true;
                 Alert.alert('Success', String(result.message ?? 'Budget linked successfully.'));
               }
+              if (result.success && result.undo) {
+                actionCounter += 1;
+                entriesToAdd.push({
+                  id: `${Date.now()}-${actionCounter}`,
+                  at: new Date().toISOString(),
+                  action,
+                  label: humanizeAction(action, params),
+                  undo: {
+                    action: String(result.undo.action),
+                    params: result.undo.params as Record<string, unknown>,
+                    label: result.undo.label,
+                  },
+                });
+              }
               results.push(result.success ? `✓ ${String(result.message ?? '')}` : `✕ ${formatError(action, result.error)}`);
+            }
+            if (entriesToAdd.length > 0) {
+              setActionCenter((prev) => [...prev, ...entriesToAdd].slice(-5));
             }
             const resultText = results.join('\n');
             reply = parsed.cleanReply
@@ -669,6 +772,32 @@ export default function ChatScreen() {
               );
             })}
           </ScrollView>
+        )}
+
+        {/* ── Akili Action Center (timeline + undo) ── */}
+        {actionCenter.length > 0 && (
+          <View style={[styles.actionCenterWrap, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.actionCenterTitle, { color: colors.text }]}>{`Action Center`}</Text>
+            {actionCenter.slice().reverse().map((entry) => (
+              <View key={entry.id} style={[styles.actionCenterRow, { borderBottomColor: colors.border }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.actionCenterRowLabel, { color: colors.text }]} numberOfLines={1}>
+                    {entry.label}
+                  </Text>
+                  <Text style={[styles.actionCenterRowTime, { color: colors.textSecondary }]}>{formatActionTime(entry.at)}</Text>
+                </View>
+                {entry.undo && (
+                  <Pressable
+                    onPress={() => undoActionFromEntry(entry)}
+                    disabled={undoing}
+                    style={[styles.undoBtn, { backgroundColor: undoing ? colors.border : colors.tintMuted, borderColor: colors.tint }]}
+                  >
+                    <Text style={[styles.undoBtnText, { color: colors.tint }]}>{undoing ? '…' : 'Undo'}</Text>
+                  </Pressable>
+                )}
+              </View>
+            ))}
+          </View>
         )}
 
         {/* ── Messages ── */}
@@ -1031,6 +1160,13 @@ const styles = StyleSheet.create({
   },
   todaySummaryLabel: { fontSize: 12, fontWeight: '600', marginBottom: 4 },
   todaySummaryText: { fontSize: 14, lineHeight: 20 },
+  actionCenterWrap: { marginHorizontal: 16, marginTop: 8, borderRadius: 14, borderWidth: 1, padding: 12, gap: 8 },
+  actionCenterTitle: { fontSize: 12, fontWeight: '700', marginBottom: 2 },
+  actionCenterRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth },
+  actionCenterRowLabel: { fontSize: 13, fontWeight: '700' },
+  actionCenterRowTime: { fontSize: 11, marginTop: 2 },
+  undoBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1, justifyContent: 'center' },
+  undoBtnText: { fontWeight: '800' },
   modalOverlay: {
     flex: 1, backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'flex-end', padding: 16,

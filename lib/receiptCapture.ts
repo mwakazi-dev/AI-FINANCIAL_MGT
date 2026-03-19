@@ -14,6 +14,7 @@ export type ReceiptExtraction = {
   date: string | null;
   suggestedCategoryId?: string;
   suggestedCategoryName?: string;
+  suggestedCategoryReason?: string;
 };
 
 /** Pick image from library */
@@ -120,6 +121,7 @@ export async function extractReceiptData(
       date: parsed.date ?? null,
       suggestedCategoryId: suggested?.budget_category_id,
       suggestedCategoryName: suggested?.category_name,
+      suggestedCategoryReason: suggested?.reason,
     };
   } catch {
     return null;

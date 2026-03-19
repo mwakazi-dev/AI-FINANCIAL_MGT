@@ -57,6 +57,9 @@ export default function BudgetScreen() {
   const [suggestedCategories, setSuggestedCategories] = useState<SuggestedCategory[]>([]);
   const [bills, setBills] = useState<Bill[]>([]);
   const [showAddBill, setShowAddBill] = useState(false);
+  const [showBillsCalendar, setShowBillsCalendar] = useState(false);
+  const [calendarSelectedDate, setCalendarSelectedDate] = useState<string | null>(null);
+  const [markingDueSoon, setMarkingDueSoon] = useState(false);
   const [billFormName, setBillFormName] = useState('');
   const [billFormAmount, setBillFormAmount] = useState('');
   const [billFormDueDate, setBillFormDueDate] = useState('');
@@ -426,6 +429,7 @@ export default function BudgetScreen() {
   };
 
   const selectedBudget = budgets.find((b) => b.id === selectedBudgetId);
+  const isOwner = !!(selectedBudget && user?.id && selectedBudget.user_id === user.id);
   const totalPlanned = categories.reduce((s, c) => s + c.planned_amount, 0);
   const totalSpent = categories.reduce((s, c) => s + c.spent_amount, 0);
   const remaining = totalPlanned - totalSpent;
@@ -433,6 +437,59 @@ export default function BudgetScreen() {
   const unpaidBills = bills.filter((b) => b.last_paid_budget_id !== selectedBudget?.id);
   const billsDueTotal = unpaidBills.reduce((s, b) => s + Number(b.amount), 0);
   const availableAfterBills = Math.max(0, remaining - billsDueTotal);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const soonDays = 3;
+  const soonDueBills = unpaidBills.filter((b) => {
+    const d = new Date(b.due_date);
+    d.setHours(0, 0, 0, 0);
+    const t = new Date(todayIso);
+    t.setHours(0, 0, 0, 0);
+    const diff = Math.ceil((d.getTime() - t.getTime()) / (24 * 60 * 60 * 1000));
+    return diff >= 0 && diff <= soonDays;
+  });
+
+  const linkedAccountName = selectedBudget?.bank_account_id
+    ? accounts.find((a) => a.id === selectedBudget.bank_account_id)?.name ?? null
+    : null;
+
+  const recentActivityBills = bills
+    .slice()
+    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+    .slice(0, 4);
+
+  const monthCursor = selectedBudget?.start_date ? new Date(selectedBudget.start_date) : new Date();
+  const monthYear = monthCursor.getFullYear();
+  const monthMonth = monthCursor.getMonth(); // 0-11
+  const monthDaysInMonth = new Date(monthYear, monthMonth + 1, 0).getDate();
+  const monthFirstDow = new Date(monthYear, monthMonth, 1).getDay(); // 0=Sun
+  const calendarIsoForDay = (dayNum: number) =>
+    `${monthYear}-${String(monthMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+
+  const markDueSoonBillsPaid = useCallback(async () => {
+    if (!isOwner || !user?.id || !selectedBudget?.id) return;
+    if (soonDueBills.length === 0) return;
+    setMarkingDueSoon(true);
+    try {
+      const opts = {
+        budgetId: selectedBudget.id,
+        budgetStartDate: selectedBudget.start_date,
+        budgetEndDate: selectedBudget.end_date ?? selectedBudget.start_date,
+      };
+      for (const b of soonDueBills) {
+        const { ok } = await markBillAsPaid(user.id, b.id, opts);
+        if (!ok) {
+          // Stop early if something failed; user can retry.
+          break;
+        }
+      }
+      loadBills();
+      loadCategories();
+    } catch (e) {
+      Alert.alert(t('error') ?? 'Error', (e as Error).message ?? 'Failed to mark bills.');
+    } finally {
+      setMarkingDueSoon(false);
+    }
+  }, [isOwner, selectedBudget?.id, selectedBudget?.start_date, selectedBudget?.end_date, user?.id, soonDueBills, loadBills, loadCategories, t]);
 
   const tourRef = useRef<View>(null);
   useTourTarget('budget', tourRef as any);
@@ -485,7 +542,7 @@ export default function BudgetScreen() {
                     borderColor: sel ? colors.tint : colors.border,
                   }]}
                   onPress={() => setSelectedBudgetId(b.id)}
-                  onLongPress={() => openEditBudget(b)}
+                  onLongPress={() => { if (isOwner) openEditBudget(b); }}
                   delayLongPress={400}>
                   <Text style={[styles.budgetChipText, { color: sel ? '#fff' : colors.text }]} numberOfLines={1} ellipsizeMode="tail">
                     {b.name}
@@ -507,15 +564,40 @@ export default function BudgetScreen() {
                   <Text style={{ color: colors.tint, fontWeight: '700' }}>{t('budget_shared_view_only')}</Text>
                 </View>
               )}
+              {!isOwner && (
+                <View style={[styles.activityFeed, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <Text style={[styles.activityTitle, { color: colors.text }]}>Recent activity</Text>
+                  {linkedAccountName && (
+                    <Text style={[styles.activityItem, { color: colors.textSecondary }]}>
+                      Budget linked to {linkedAccountName}
+                    </Text>
+                  )}
+                  {recentActivityBills.length > 0 ? recentActivityBills.map((b) => {
+                    const paidForThisPeriod = !!selectedBudget && b.last_paid_budget_id === selectedBudget.id && !!b.last_paid_at;
+                    const whenIso = paidForThisPeriod ? b.last_paid_at : b.created_at;
+                    const when = whenIso ? new Date(whenIso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+                    const label = paidForThisPeriod ? `✓ ${b.name} paid` : `+ ${b.name} added`;
+                    return (
+                      <Text key={b.id} style={[styles.activityItem, { color: colors.textSecondary }]}>
+                        {label}{when ? ` · ${when}` : ''}
+                      </Text>
+                    );
+                  }) : (
+                    <Text style={[styles.activityItem, { color: colors.textSecondary }]}>No activity yet.</Text>
+                  )}
+                </View>
+              )}
               {/* Summary ring card */}
               <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.summaryTop}>
                   <View style={styles.summaryLeft}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>{t('budget_total')}</Text>
-                      <Pressable onPress={openEditBudget} hitSlop={8} style={[styles.editIconBtn, { backgroundColor: colors.tint + '20' }]}>
-                        <Text style={{ fontSize: 14 }}>✏️</Text>
-                      </Pressable>
+                      {isOwner && (
+                        <Pressable onPress={openEditBudget} hitSlop={8} style={[styles.editIconBtn, { backgroundColor: colors.tint + '20' }]}>
+                          <Text style={{ fontSize: 14 }}>✏️</Text>
+                        </Pressable>
+                      )}
                       {selectedBudget.user_id === user?.id && (
                         <Pressable
                           hitSlop={8}
@@ -583,6 +665,11 @@ export default function BudgetScreen() {
                     </Text>
                   </View>
                 )}
+                {unpaidBills.length > 0 && (
+                  <Text style={{ marginTop: 6, marginLeft: 20, marginRight: 20, color: colors.textSecondary, fontSize: 12 }}>
+                    Remaining = Planned - Spent; Committed bills = unpaid due this period.
+                  </Text>
+                )}
                 {prevMonthSavings && (
                   <View style={[styles.prevMonthRow, { borderTopColor: colors.border }]}>
                     <Text style={[styles.prevMonthLabel, { color: colors.textSecondary }]}>Last month</Text>
@@ -597,35 +684,85 @@ export default function BudgetScreen() {
                     )}
                   </View>
                 )}
-                <Pressable
-                  style={[styles.linkedAccountRow, { borderTopColor: colors.border }]}
-                  onPress={() => setShowAccountPicker(true)}>
-                  <Text style={[styles.linkedAccountLabel, { color: colors.textSecondary }]}>{t('budget_linked_account')}</Text>
-                  <Text style={[styles.linkedAccountValue, { color: colors.tint }]} numberOfLines={1} ellipsizeMode="tail">
-                    {selectedBudget.bank_account_id
-                      ? (accounts.find((a) => a.id === selectedBudget.bank_account_id)?.name ?? t('budget_no_account'))
-                      : t('budget_no_account')}
-                  </Text>
-                  <Text style={[styles.linkedAccountChevron, { color: colors.textSecondary }]}>›</Text>
-                </Pressable>
+                <View style={[styles.linkedAccountRow, { borderTopColor: colors.border }]}>
+                  <Pressable
+                    style={{ flex: 1 }}
+                    onPress={() => { if (isOwner) setShowAccountPicker(true); }}
+                    disabled={!isOwner}
+                  >
+                    <Text style={[styles.linkedAccountLabel, { color: colors.textSecondary }]}>{t('budget_linked_account')}</Text>
+                    <Text style={[styles.linkedAccountValue, { color: colors.tint }]} numberOfLines={1} ellipsizeMode="tail">
+                      {selectedBudget.bank_account_id
+                        ? (accounts.find((a) => a.id === selectedBudget.bank_account_id)?.name ?? t('budget_no_account'))
+                        : t('budget_no_account')}
+                    </Text>
+                  </Pressable>
+                  {isOwner && selectedBudget.bank_account_id && (
+                    <Pressable onPress={() => linkBudgetToAccount(null)} hitSlop={10} style={styles.unlinkBtn}>
+                      <Text style={[styles.unlinkBtnText, { color: colors.negative }]}>Unlink</Text>
+                    </Pressable>
+                  )}
+                </View>
               </View>
 
               {/* Upcoming bills */}
               <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.sectionHeader}>
                   <Text style={[styles.sectionTitle, { color: colors.text }]}>🔔 {t('bills_upcoming')}</Text>
-                  <Pressable onPress={() => {
-                    const defaultDue = selectedBudget?.start_date ?? new Date().toISOString().slice(0, 10);
-                    setBillFormName(''); setBillFormAmount(''); setBillFormDueDate(defaultDue); setBillFormRecurrence('monthly');
-                    setShowAddBill(true);
-                  }}>
-                    <Text style={[styles.sectionAction, { color: colors.tint }]}>+ {t('bills_add')}</Text>
-                  </Pressable>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Pressable onPress={() => { setCalendarSelectedDate(soonDueBills[0]?.due_date ?? todayIso); setShowBillsCalendar(true); }}>
+                      <Text style={[styles.sectionAction, { color: colors.tint }]}>📅 Calendar</Text>
+                    </Pressable>
+                    {isOwner && soonDueBills.length > 0 && (
+                      <Pressable
+                        onPress={markDueSoonBillsPaid}
+                        disabled={markingDueSoon}
+                        hitSlop={8}
+                        style={{ opacity: markingDueSoon ? 0.7 : 1 }}
+                      >
+                        <Text style={[styles.sectionAction, { color: colors.tint }]}>
+                          {markingDueSoon ? '…' : `✓ Mark due in 3 days`}
+                        </Text>
+                      </Pressable>
+                    )}
+                    {isOwner && (
+                      <Pressable onPress={() => {
+                        const defaultDue = selectedBudget?.start_date ?? new Date().toISOString().slice(0, 10);
+                        setBillFormName(''); setBillFormAmount(''); setBillFormDueDate(defaultDue); setBillFormRecurrence('monthly');
+                        setShowAddBill(true);
+                      }}>
+                        <Text style={[styles.sectionAction, { color: colors.tint }]}>+ {t('bills_add')}</Text>
+                      </Pressable>
+                    )}
+                  </View>
                 </View>
+                {isOwner && soonDueBills.length > 0 && (
+                  <Pressable
+                    onPress={markDueSoonBillsPaid}
+                    disabled={markingDueSoon}
+                    style={({ pressed }) => [
+                      styles.reminderBanner,
+                      {
+                        backgroundColor: colors.tintMuted + '15',
+                        borderColor: colors.tintMuted + '40',
+                        opacity: markingDueSoon ? 0.7 : pressed ? 0.95 : 1,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: colors.tint, fontWeight: '800' }}>
+                      3 days left for {soonDueBills[0].name}
+                    </Text>
+                    <Text style={{ color: colors.textSecondary, marginTop: 2 }}>
+                      Want me to mark {soonDueBills.length} bill(s) as paid?
+                    </Text>
+                  </Pressable>
+                )}
                 {bills.length === 0 ? (
                   <View>
                     <Text style={[styles.emptyCats, { color: colors.textSecondary }]}>{t('bills_empty')}</Text>
-                    <Text style={[styles.emptyCats, { color: colors.textSecondary, fontSize: 13, marginTop: 4 }]}>{t('bills_empty_hint')}</Text>
+                    <Text style={[styles.emptyCats, { color: colors.textSecondary, fontSize: 13, marginTop: 4 }]}>
+                      Add bill → link account → record withdrawals (Akili can guide you)
+                    </Text>
                   </View>
                 ) : (
                   bills.map((bill) => (
@@ -640,6 +777,7 @@ export default function BudgetScreen() {
                           {bill.last_paid_budget_id === selectedBudget?.id ? (
                             <Pressable
                               onPress={async () => {
+                                if (!isOwner) return;
                                 const opts = selectedBudget ? {
                                   budgetId: selectedBudget.id,
                                   budgetStartDate: selectedBudget.start_date,
@@ -651,14 +789,16 @@ export default function BudgetScreen() {
                                   loadCategories();
                                 } else if (error) Alert.alert(t('error'), error);
                               }}
+                              disabled={!isOwner}
                               hitSlop={8}
-                              style={[styles.billMarkPaidBtn, { backgroundColor: (colors.textSecondary || '#888') + '30' }]}
+                              style={[styles.billMarkPaidBtn, { backgroundColor: (colors.textSecondary || '#888') + '30', opacity: isOwner ? 1 : 0.6 }]}
                               accessibilityLabel={t('bills_revert_paid')}>
                               <Text style={{ fontSize: 14, color: colors.textSecondary, fontWeight: '600' }}>↩</Text>
                             </Pressable>
                           ) : (
                             <Pressable
                               onPress={async () => {
+                                if (!isOwner) return;
                                 const opts = selectedBudget ? {
                                   budgetId: selectedBudget.id,
                                   budgetStartDate: selectedBudget.start_date,
@@ -670,13 +810,14 @@ export default function BudgetScreen() {
                                   loadCategories();
                                 } else if (error) Alert.alert(t('error'), error);
                               }}
+                              disabled={!isOwner}
                               hitSlop={8}
-                              style={[styles.billMarkPaidBtn, { backgroundColor: colors.tint + '20' }]}
+                              style={[styles.billMarkPaidBtn, { backgroundColor: colors.tint + '20', opacity: isOwner ? 1 : 0.6 }]}
                               accessibilityLabel={t('bills_mark_paid')}>
                               <Text style={{ fontSize: 14, color: colors.tint, fontWeight: '700' }}>✓</Text>
                             </Pressable>
                           )}
-                          <Pressable onPress={() => Alert.alert(t('delete'), `${t('bills_upcoming')}: ${bill.name}`, [
+                          <Pressable disabled={!isOwner} onPress={() => Alert.alert(t('delete'), `${t('bills_upcoming')}: ${bill.name}`, [
                             { text: t('cancel'), style: 'cancel' },
                             { text: t('delete'), style: 'destructive', onPress: async () => {
                               const ok = await deleteBill(user!.id, bill.id);
@@ -691,6 +832,133 @@ export default function BudgetScreen() {
                   ))
                 )}
               </View>
+
+              {/* Bills calendar modal */}
+              <Modal visible={showBillsCalendar} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowBillsCalendar(false)}>
+                <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
+                  <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.background }]}>
+                    <View style={[styles.pickerHeader, { borderBottomColor: colors.border }]}>
+                      <Text style={[styles.pickerTitle, { color: colors.text }]}>📅 Bills calendar</Text>
+                      <Pressable onPress={() => setShowBillsCalendar(false)}>
+                        <Text style={[styles.pickerDone, { color: colors.tint }]}>{t('done')}</Text>
+                      </Pressable>
+                    </View>
+                    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: 100 }} keyboardShouldPersistTaps="always" showsVerticalScrollIndicator={false}>
+                      <Text style={[styles.sectionHeader, { color: colors.textSecondary, marginBottom: 12 }]}>
+                        {selectedBudget ? `${new Date(selectedBudget.start_date).toLocaleString(undefined, { month: 'long', year: 'numeric' })}` : 'This month'}
+                      </Text>
+
+                      {/* Weekday headers */}
+                      <View style={styles.calendarWeekdayRow}>
+                        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
+                          <Text key={d} style={[styles.calendarWeekday, { color: colors.textSecondary }]}>{d}</Text>
+                        ))}
+                      </View>
+
+                      {/* Month grid */}
+                      <View style={styles.calendarGrid}>
+                        {Array.from({ length: 42 }).map((_, i) => {
+                          const dayNum = i - monthFirstDow + 1;
+                          const iso = dayNum >= 1 && dayNum <= monthDaysInMonth ? calendarIsoForDay(dayNum) : null;
+                          const dayBills = iso ? bills.filter((b) => b.due_date === iso) : [];
+                          const unpaidCount = iso ? dayBills.filter((b) => b.last_paid_budget_id !== selectedBudget?.id).length : 0;
+                          const hasAny = dayBills.length > 0;
+                          const selected = iso && calendarSelectedDate === iso;
+
+                          return (
+                            <Pressable
+                              key={i}
+                              disabled={!iso}
+                              onPress={() => setCalendarSelectedDate(iso)}
+                              style={[
+                                styles.calendarCell,
+                                selected && { borderColor: colors.tint },
+                                hasAny && !selected && { borderColor: colors.border },
+                                !hasAny && { opacity: 0.5 },
+                              ]}
+                            >
+                              <Text style={[styles.calendarCellDay, { color: selected ? colors.tint : colors.textSecondary }]}>
+                                {dayNum >= 1 && dayNum <= monthDaysInMonth ? String(dayNum) : ''}
+                              </Text>
+                              {hasAny && (
+                                <Text style={[styles.calendarCellBadge, { color: unpaidCount > 0 ? colors.negative : colors.positive }]}>
+                                  {unpaidCount > 0 ? `!${dayBills.length}` : dayBills.length}
+                                </Text>
+                              )}
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+
+                      {/* Bills for selected day */}
+                      {calendarSelectedDate && (
+                        <View style={{ marginTop: 16 }}>
+                          <Text style={[styles.calendarDayTitle, { color: colors.text }]}>
+                            Bills on {calendarSelectedDate}
+                          </Text>
+                          {(() => {
+                            const dayBills = bills.filter((b) => b.due_date === calendarSelectedDate);
+                            if (dayBills.length === 0) {
+                              return <Text style={[styles.calendarEmpty, { color: colors.textSecondary, marginTop: 6 }]}>No bills due.</Text>;
+                            }
+                            return (
+                              <View style={{ marginTop: 10 }}>
+                                {dayBills.map((bill) => (
+                                  <View key={bill.id} style={[styles.calendarBillRow, { borderBottomColor: colors.border }]}>
+                                    <View style={{ flex: 1 }}>
+                                      <Text style={[styles.calendarBillName, { color: colors.text }]} numberOfLines={1}>{bill.name}</Text>
+                                      <Text style={[styles.calendarBillMeta, { color: colors.textSecondary }]}>{bill.currency} {Number(bill.amount).toLocaleString()}</Text>
+                                    </View>
+                                    {bill.last_paid_budget_id === selectedBudget?.id ? (
+                                      <Pressable
+                                        disabled={!isOwner}
+                                        onPress={async () => {
+                                          if (!isOwner) return;
+                                          const opts = selectedBudget ? {
+                                            budgetId: selectedBudget.id,
+                                            budgetStartDate: selectedBudget.start_date,
+                                            budgetEndDate: selectedBudget.end_date ?? selectedBudget.start_date,
+                                          } : undefined;
+                                          const { ok, error } = await revertBillPaid(user!.id, bill.id, opts);
+                                          if (ok) { loadBills(); loadCategories(); }
+                                          else if (error) Alert.alert(t('error'), error);
+                                        }}
+                                        hitSlop={8}
+                                        style={[styles.calendarBillActionBtn, { borderColor: colors.border, opacity: isOwner ? 1 : 0.6 }]}
+                                      >
+                                        <Text style={{ color: colors.textSecondary, fontWeight: '700' }}>↩</Text>
+                                      </Pressable>
+                                    ) : (
+                                      <Pressable
+                                        disabled={!isOwner}
+                                        onPress={async () => {
+                                          if (!isOwner) return;
+                                          const opts = selectedBudget ? {
+                                            budgetId: selectedBudget.id,
+                                            budgetStartDate: selectedBudget.start_date,
+                                            budgetEndDate: selectedBudget.end_date ?? selectedBudget.start_date,
+                                          } : undefined;
+                                          const { ok, error } = await markBillAsPaid(user!.id, bill.id, opts);
+                                          if (ok) { loadBills(); loadCategories(); }
+                                          else if (error) Alert.alert(t('error'), error);
+                                        }}
+                                        hitSlop={8}
+                                        style={[styles.calendarBillActionBtn, { backgroundColor: colors.tint + '20', borderColor: colors.tintMuted, opacity: isOwner ? 1 : 0.6 }]}
+                                      >
+                                        <Text style={{ color: colors.tint, fontWeight: '800' }}>✓</Text>
+                                      </Pressable>
+                                    )}
+                                  </View>
+                                ))}
+                              </View>
+                            );
+                          })()}
+                        </View>
+                      )}
+                    </ScrollView>
+                  </SafeAreaView>
+                </KeyboardAvoidingView>
+              </Modal>
 
               {/* Add bill modal */}
               <Modal visible={showAddBill} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowAddBill(false)}>
@@ -934,14 +1202,14 @@ export default function BudgetScreen() {
               <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.sectionHeader}>
                   <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('budget_categories')}</Text>
-                  <Pressable onPress={() => setShowAddCategory((v) => !v)}>
+                  <Pressable onPress={() => { if (isOwner) setShowAddCategory((v) => !v); }} disabled={!isOwner}>
                     <Text style={[styles.sectionAction, { color: colors.tint }]}>
                       {showAddCategory ? t('cancel') : `+ ${t('add')}`}
                     </Text>
                   </Pressable>
                 </View>
 
-                {showAddCategory && (
+                {isOwner && showAddCategory && (
                   <View style={[styles.addCatForm, { backgroundColor: colors.background, borderRadius: 12, padding: 14, marginBottom: 16 }]}>
                     {suggestedCategories.length > 0 && (
                       <View style={{ marginBottom: 12 }}>
@@ -1020,7 +1288,11 @@ export default function BudgetScreen() {
                               <Pressable style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.tint }]} onPress={updateCategory}>
                                 <Text style={styles.primaryBtnText}>{t('budget_save') ?? 'Save'}</Text>
                               </Pressable>
-                              <Pressable style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.negative }]} onPress={() => deleteCategory(c)}>
+                              <Pressable
+                                style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.negative, opacity: isOwner ? 1 : 0.6 }]}
+                                onPress={() => { if (isOwner) deleteCategory(c); }}
+                                disabled={!isOwner}
+                              >
                                 <Text style={styles.primaryBtnText}>{t('delete')}</Text>
                               </Pressable>
                               <Pressable style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.textSecondary }]} onPress={() => setEditingCategoryId(null)}>
@@ -1031,7 +1303,10 @@ export default function BudgetScreen() {
                         ) : (
                           <>
                             <View style={styles.catTop}>
-                              <Pressable onPress={() => openEditCategory(c)} style={styles.catNameWrap}>
+                              <Pressable
+                                onPress={() => { if (isOwner) openEditCategory(c); }}
+                                disabled={!isOwner}
+                                style={styles.catNameWrap}>
                                 <Text style={[styles.catName, { color: colors.text }]} numberOfLines={2} ellipsizeMode="tail">
                                   {c.name}
                                 </Text>
@@ -1043,7 +1318,7 @@ export default function BudgetScreen() {
                                   </Text>
                                   {' / '}{currency} {Number(c.planned_amount).toLocaleString()}
                                 </Text>
-                                <Pressable onPress={() => openEditCategory(c)} hitSlop={8}>
+                                <Pressable onPress={() => { if (isOwner) openEditCategory(c); }} hitSlop={8} disabled={!isOwner}>
                                   <Text style={{ fontSize: 14 }}>✏️</Text>
                                 </Pressable>
                               </View>
@@ -1187,6 +1462,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     marginBottom: 12,
   },
+  activityFeed: {
+    marginHorizontal: 20,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginBottom: 12,
+  },
+  activityTitle: { fontSize: 15, fontWeight: '900', marginBottom: 8 },
+  activityItem: { fontSize: 13, lineHeight: 20, marginBottom: 4 },
   summaryTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16, gap: 12 },
   summaryLeft: { flex: 1, minWidth: 0 },
   summaryLabel: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
@@ -1215,6 +1500,8 @@ const styles = StyleSheet.create({
   linkedAccountLabel: { fontSize: 13, fontWeight: '600', flexShrink: 0 },
   linkedAccountValue: { fontSize: 15, fontWeight: '700', flex: 1, textAlign: 'right', marginHorizontal: 8, minWidth: 0 },
   linkedAccountChevron: { fontSize: 20, fontWeight: '300', flexShrink: 0 },
+  unlinkBtn: { paddingVertical: 8, paddingHorizontal: 10, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(0,0,0,0.1)', alignItems: 'center', justifyContent: 'center', marginLeft: 10 },
+  unlinkBtnText: { fontSize: 12, fontWeight: '900' },
 
   prevMonthRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
@@ -1257,9 +1544,25 @@ const styles = StyleSheet.create({
 
   emptyCats: { fontSize: 14, textAlign: 'center', paddingVertical: 16 },
 
+  reminderBanner: { padding: 12, borderRadius: 14, borderWidth: 1, marginTop: 10, marginBottom: 12 },
+
   catRow: { paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, minWidth: 0 },
   catTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, minWidth: 0 },
   billMarkPaidBtn: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+
+  // Bills calendar
+  calendarWeekdayRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8, paddingHorizontal: 2 },
+  calendarWeekday: { flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '800' },
+  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  calendarCell: { width: '14.28%', aspectRatio: 1, borderWidth: 1, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginBottom: 6, paddingHorizontal: 2, paddingVertical: 2 },
+  calendarCellDay: { fontSize: 11, fontWeight: '800' },
+  calendarCellBadge: { fontSize: 10, fontWeight: '900', marginTop: 2 },
+  calendarDayTitle: { fontSize: 14, fontWeight: '900', marginBottom: 6 },
+  calendarEmpty: { fontSize: 13, fontWeight: '600' },
+  calendarBillRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  calendarBillName: { fontSize: 14, fontWeight: '800' },
+  calendarBillMeta: { fontSize: 12, marginTop: 2 },
+  calendarBillActionBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
   catNameWrap: { flex: 1, minWidth: 0 },
   catName: { fontSize: 15, fontWeight: '600' },
   catAmounts: { fontSize: 12, flexShrink: 0, maxWidth: '48%' },

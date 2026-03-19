@@ -62,7 +62,7 @@ export async function learnCategory(
 export async function suggestCategoryForNote(
   userId: string,
   note: string
-): Promise<{ budget_category_id: string; category_name: string } | null> {
+): Promise<{ budget_category_id: string; category_name: string; reason: string } | null> {
   const tokens = extractKeywords(note);
   if (tokens.length === 0) return null;
 
@@ -72,7 +72,7 @@ export async function suggestCategoryForNote(
     .eq('user_id', userId);
 
   const rulesList = (rules ?? []) as LearnedRule[];
-  let best: { id: string; score: number } | null = null;
+  let best: { id: string; score: number; reason: string } | null = null;
   const noteLower = note.toLowerCase();
 
   for (const r of rulesList) {
@@ -81,12 +81,18 @@ export async function suggestCategoryForNote(
     const fullMatch = noteLower.includes(kw) || kw.split(/\s+/).every((t) => noteLower.includes(t));
     if (!tokensMatch && !fullMatch) continue;
     const score = (fullMatch ? 2 : 1) * (r.hit_count ?? 1);
-    if (!best || score > best.score) best = { id: r.budget_category_id, score };
+    const matchedTokens = tokens.filter((t) => kw.includes(t) || noteLower.includes(t)).slice(0, 4);
+    const examples = r.hit_count ?? 1;
+    const reason = fullMatch
+      ? `Strong match to "${r.keywords}" from your past notes (${examples} example${examples === 1 ? '' : 's'}).`
+      : `Matched keywords like ${matchedTokens.length ? `"${matchedTokens.join(', ')}"` : 'your note'} from past examples (${examples}).`;
+
+    if (!best || score > best.score) best = { id: r.budget_category_id, score, reason };
   }
   if (!best) return null;
 
   const { data: cat } = await supabase.from('budget_categories').select('name').eq('id', best.id).single();
-  return { budget_category_id: best.id, category_name: (cat as { name: string } | null)?.name ?? 'Category' };
+  return { budget_category_id: best.id, category_name: (cat as { name: string } | null)?.name ?? 'Category', reason: best.reason };
 }
 
 /** Get top learned rules for display */

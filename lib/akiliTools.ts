@@ -28,7 +28,7 @@ import {
   type GoalPeriodType,
   type GoalCategory,
 } from '@/lib/goals';
-import { createBill, deleteBill, listBills, markBillAsPaid, type BillRecurrence } from '@/lib/bills';
+import { createBill, deleteBill, listBills, markBillAsPaid, revertBillPaid, type BillRecurrence } from '@/lib/bills';
 import { getShareLink } from '@/lib/budgetShare';
 import { addHolding, deleteHolding, listHoldings } from '@/lib/invest';
 
@@ -52,6 +52,7 @@ export type AkiliAction =
   | 'delete_goal'
   | 'add_bill'
   | 'mark_bill_paid'
+  | 'revert_bill_paid'
   | 'delete_bill'
   | 'add_budget_category'
   | 'share_budget'
@@ -118,6 +119,7 @@ export type AkiliParams = {
   delete_goal?: { goal_id?: string; goal_title?: string };
   add_bill?: { name: string; amount: number; due_date: string; recurrence?: BillRecurrence; currency?: string };
   mark_bill_paid?: { bill_id?: string; bill_name?: string };
+  revert_bill_paid?: { bill_id?: string; bill_name?: string; budget_id?: string };
   delete_bill?: { bill_id?: string; bill_name?: string };
   add_budget_category?: { budget_name?: string; budget_id?: string; category_name: string; planned_amount: number };
   share_budget?: { budget_name?: string; budget_id?: string };
@@ -129,6 +131,7 @@ export interface AkiliActionResult {
   success: boolean;
   message: string;
   error?: string;
+  undo?: { action: AkiliAction; params: Record<string, unknown>; label?: string };
 }
 
 async function getAccountByIdOrName(userId: string, id?: string, name?: string): Promise<{ id: string; name: string } | null> {
@@ -197,16 +200,22 @@ export async function executeAkiliAction(
         const currency = (p.currency ?? 'USD').trim() || 'USD';
         const color = p.color?.trim();
         const validColor = color && /^#[0-9A-Fa-f]{6}$/.test(color) ? color : null;
-        const { error } = await (supabase as any).from('bank_accounts').insert({
+        const { data: inserted, error } = await (supabase as any).from('bank_accounts').insert({
           user_id: userId,
           name: p.name.trim(),
           account_type: accountType,
           balance,
           currency,
           ...(validColor && { color: validColor }),
-        });
+        }).select('id').single();
         if (error) return { success: false, message: '', error: error.message };
-        return { success: true, message: `Created account "${p.name.trim()}" with balance ${currency} ${balance.toLocaleString()}.` };
+        const accountId = (inserted as { id: string } | null)?.id;
+        if (!accountId) return { success: false, message: '', error: 'Insert failed' };
+        return {
+          success: true,
+          message: `Created account "${p.name.trim()}" with balance ${currency} ${balance.toLocaleString()}.`,
+          undo: { action: 'delete_account', params: { account_id: accountId }, label: `Undo create account` },
+        };
       }
 
       case 'update_account': {
@@ -270,7 +279,14 @@ export async function executeAkiliAction(
         });
         if (!result.success) return { success: false, message: '', error: result.error };
         const typeLabel = p.type === 'deposit' ? 'Deposit' : p.type === 'withdrawal' ? 'Withdrawal' : 'Transfer';
-        return { success: true, message: `${typeLabel} of ${p.amount.toLocaleString()} recorded for "${acc.name}".` };
+        const transactionId = result.id;
+        return {
+          success: true,
+          message: `${typeLabel} of ${p.amount.toLocaleString()} recorded for "${acc.name}".`,
+          undo: transactionId
+            ? { action: 'delete_transaction', params: { transaction_id: transactionId }, label: 'Undo add transaction' }
+            : undefined,
+        };
       }
 
       case 'delete_transaction': {
@@ -327,6 +343,12 @@ export async function executeAkiliAction(
           }
         }
         if (!budget) return { success: false, message: '', error: 'Budget not found. Specify a budget name or create one first.' };
+        const { data: currentBudgetRow } = await (supabase as any)
+          .from('budgets')
+          .select('bank_account_id')
+          .eq('id', budget.id)
+          .maybeSingle();
+        const prevAccountId = (currentBudgetRow as any)?.bank_account_id ?? null;
         let account: { id: string; name: string } | null = null;
         let accountId: string | null = null;
         if (!p?.unlink && (p?.account_id || p?.account_name)) {
@@ -342,11 +364,15 @@ export async function executeAkiliAction(
           .maybeSingle();
         if (error) return { success: false, message: '', error: error.message };
         if (!updated) return { success: false, message: '', error: 'Budget could not be updated (no access or not found)' };
+        const undo = prevAccountId
+          ? { action: 'link_budget' as AkiliAction, params: { budget_id: budget.id, account_id: prevAccountId }, label: 'Undo link budget' }
+          : { action: 'link_budget' as AkiliAction, params: { budget_id: budget.id, unlink: true }, label: 'Undo link budget' };
         return {
           success: true,
           message: accountId
             ? `Budget "${budget.name}" linked to account "${account?.name ?? p.account_name ?? ''}".`
             : `Budget "${budget.name}" unlinked from account.`,
+          undo,
         };
       }
 
@@ -541,24 +567,73 @@ export async function executeAkiliAction(
           recurrence,
         });
         if (error) return { success: false, message: '', error };
-        return { success: true, message: `Added bill "${bill!.name}" — ${currency} ${p.amount.toLocaleString()} due ${dueDate} (${recurrence}).` };
+        const billId = bill?.id;
+        return {
+          success: true,
+          message: `Added bill "${bill!.name}" — ${currency} ${p.amount.toLocaleString()} due ${dueDate} (${recurrence}).`,
+          undo: billId
+            ? { action: 'delete_bill', params: { bill_id: billId }, label: 'Undo add bill' }
+            : undefined,
+        };
       }
 
       case 'mark_bill_paid': {
         const p = params as AkiliParams['mark_bill_paid'];
-        const opts = await getActiveBudgetForToday(userId).then((b) =>
-          b ? { budgetId: b.id, budgetStartDate: b.start_date, budgetEndDate: b.end_date } : undefined
-        );
+        const active = await getActiveBudgetForToday(userId);
+        const opts = active
+          ? { budgetId: active.id, budgetStartDate: active.start_date, budgetEndDate: active.end_date }
+          : undefined;
+        const undoBudgetId = active?.id ?? null;
         if (p?.bill_id) {
           const { ok, error } = await markBillAsPaid(userId, p.bill_id, opts);
-          return { success: ok, message: ok ? 'Bill marked as paid.' : (error ?? 'Failed'), error: ok ? undefined : error };
+          return {
+            success: ok,
+            message: ok ? 'Bill marked as paid.' : (error ?? 'Failed'),
+            error: ok ? undefined : error,
+            undo: ok && undoBudgetId
+              ? { action: 'revert_bill_paid', params: { bill_id: p.bill_id, budget_id: undoBudgetId }, label: 'Undo mark paid' }
+              : undefined,
+          };
         }
         if (p?.bill_name) {
           const bills = await listBills(userId);
           const bill = bills.find((b) => b.name.toLowerCase().includes(p.bill_name!.toLowerCase()));
           if (!bill) return { success: false, message: '', error: 'Bill not found' };
           const { ok, error } = await markBillAsPaid(userId, bill.id, opts);
-          return { success: ok, message: ok ? `Bill "${bill.name}" marked as paid.` : (error ?? 'Failed'), error: ok ? undefined : error };
+          return {
+            success: ok,
+            message: ok ? `Bill "${bill.name}" marked as paid.` : (error ?? 'Failed'),
+            error: ok ? undefined : error,
+            undo: ok && undoBudgetId
+              ? { action: 'revert_bill_paid', params: { bill_id: bill.id, budget_id: undoBudgetId }, label: 'Undo mark paid' }
+              : undefined,
+          };
+        }
+        return { success: false, message: '', error: 'bill_id or bill_name required' };
+      }
+
+      case 'revert_bill_paid': {
+        const p = params as AkiliParams['revert_bill_paid'];
+        const opts = p?.budget_id ? { budgetId: p.budget_id } : await getActiveBudgetForToday(userId).then((b) => (b ? { budgetId: b.id } : undefined));
+
+        if (p?.bill_id) {
+          const { ok, error } = await revertBillPaid(userId, p.bill_id, opts);
+          return {
+            success: ok,
+            message: ok ? 'Bill reverted to unpaid.' : (error ?? 'Failed'),
+            error: ok ? undefined : error,
+          };
+        }
+        if (p?.bill_name) {
+          const bills = await listBills(userId);
+          const bill = bills.find((b) => b.name.toLowerCase().includes(p.bill_name!.toLowerCase()));
+          if (!bill) return { success: false, message: '', error: 'Bill not found' };
+          const { ok, error } = await revertBillPaid(userId, bill.id, opts);
+          return {
+            success: ok,
+            message: ok ? `Bill "${bill.name}" reverted to unpaid.` : (error ?? 'Failed'),
+            error: ok ? undefined : error,
+          };
         }
         return { success: false, message: '', error: 'bill_id or bill_name required' };
       }

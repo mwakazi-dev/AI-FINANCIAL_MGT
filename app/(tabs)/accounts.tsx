@@ -86,6 +86,7 @@ export default function AccountsScreen() {
   const [txDate, setTxDate] = useState(new Date().toISOString().slice(0, 10));
   const [txToAccountId, setTxToAccountId] = useState<string | null>(null);
   const [txBudgetCategoryId, setTxBudgetCategoryId] = useState<string | null>(null);
+  const [txCategorySuggestionReason, setTxCategorySuggestionReason] = useState<string | null>(null);
   const [budgetCategoriesForTx, setBudgetCategoriesForTx] = useState<BudgetCategory[]>([]);
   const [budgetCategoryNameById, setBudgetCategoryNameById] = useState<Record<string, string>>({});
   const [savingTx, setSavingTx] = useState(false);
@@ -259,6 +260,9 @@ export default function AccountsScreen() {
       const s = await suggestCategoryForNote(user.id, txNote.trim());
       if (s && budgetCategoriesForTx.some((c) => c.id === s.budget_category_id)) {
         setTxBudgetCategoryId(s.budget_category_id);
+        setTxCategorySuggestionReason(s.reason);
+      } else {
+        setTxCategorySuggestionReason(null);
       }
     }, 500);
     return () => clearTimeout(t);
@@ -286,7 +290,10 @@ export default function AccountsScreen() {
         setTxAmount(String(extracted.amount));
         setTxNote(extracted.note || extracted.merchant);
         setTxDate(extracted.date ?? new Date().toISOString().slice(0, 10));
-        if (extracted.suggestedCategoryId) setTxBudgetCategoryId(extracted.suggestedCategoryId);
+        if (extracted.suggestedCategoryId) {
+          setTxBudgetCategoryId(extracted.suggestedCategoryId);
+          setTxCategorySuggestionReason(extracted.suggestedCategoryReason ?? null);
+        }
         loadBudgetCategoriesForTx();
       } else {
         Alert.alert(t('error'), 'Could not extract receipt data. Add OpenAI API key or enter manually.');
@@ -770,7 +777,7 @@ export default function AccountsScreen() {
                         backgroundColor: !txBudgetCategoryId ? colors.tint + '15' : colors.card,
                         borderColor: !txBudgetCategoryId ? colors.tint : colors.border,
                       }]}
-                      onPress={() => setTxBudgetCategoryId(null)}>
+                      onPress={() => { setTxBudgetCategoryId(null); setTxCategorySuggestionReason(null); }}>
                       <Text style={[styles.transferAccountName, { color: colors.text }]}>None</Text>
                     </Pressable>
                     {budgetCategoriesForTx.map((cat) => (
@@ -780,7 +787,7 @@ export default function AccountsScreen() {
                           backgroundColor: txBudgetCategoryId === cat.id ? colors.tint + '15' : colors.card,
                           borderColor: txBudgetCategoryId === cat.id ? colors.tint : colors.border,
                         }]}
-                        onPress={() => setTxBudgetCategoryId(cat.id)}>
+                        onPress={() => { setTxBudgetCategoryId(cat.id); setTxCategorySuggestionReason(null); }}>
                         <Text style={[styles.transferAccountName, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">{cat.name}</Text>
                         <Text style={[styles.transferAccountBal, { color: colors.textSecondary }]}>
                           {selectedAccount?.currency ?? profile?.currency ?? 'USD'}{' '}{Number(cat.planned_amount).toLocaleString()}
@@ -820,7 +827,7 @@ export default function AccountsScreen() {
                         backgroundColor: !txBudgetCategoryId ? colors.tint + '15' : colors.card,
                         borderColor: !txBudgetCategoryId ? colors.tint : colors.border,
                       }]}
-                      onPress={() => setTxBudgetCategoryId(null)}>
+                      onPress={() => { setTxBudgetCategoryId(null); setTxCategorySuggestionReason(null); }}>
                       <Text style={[styles.transferAccountName, { color: colors.text }]}>None</Text>
                     </Pressable>
                     {budgetCategoriesForTx.map((cat) => (
@@ -830,7 +837,7 @@ export default function AccountsScreen() {
                           backgroundColor: txBudgetCategoryId === cat.id ? colors.tint + '15' : colors.card,
                           borderColor: txBudgetCategoryId === cat.id ? colors.tint : colors.border,
                         }]}
-                        onPress={() => setTxBudgetCategoryId(cat.id)}>
+                        onPress={() => { setTxBudgetCategoryId(cat.id); setTxCategorySuggestionReason(null); }}>
                         <Text style={[styles.transferAccountName, { color: colors.text }]}>{cat.name}</Text>
                         <Text style={[styles.transferAccountBal, { color: colors.textSecondary }]}>
                           {cat.currency ?? defaultCurrency} {Number(cat.planned_amount).toLocaleString()}
@@ -839,6 +846,11 @@ export default function AccountsScreen() {
                     ))}
                   </View>
                 </>
+              )}
+              {!!txCategorySuggestionReason && !!txBudgetCategoryId && (
+                <Text style={[styles.suggestionReason, { color: colors.textSecondary }]}>
+                  Why this category: {txCategorySuggestionReason}
+                </Text>
               )}
               <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Amount</Text>
               <TextInput style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
@@ -975,6 +987,7 @@ const styles = StyleSheet.create({
   transferAccountItem: { borderRadius: 14, borderWidth: 1, padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   transferAccountName: { fontSize: 15, fontWeight: '600' },
   transferAccountBal: { fontSize: 13 },
+  suggestionReason: { fontSize: 13, fontWeight: '600', marginBottom: 8 },
   txFormActions: { flexDirection: 'row', gap: 12, marginTop: 24 },
   txFormCancel: { flex: 1, paddingVertical: 14, borderRadius: 14, borderWidth: 1, alignItems: 'center' },
   txFormCancelText: { fontWeight: '700', fontSize: 15 },
