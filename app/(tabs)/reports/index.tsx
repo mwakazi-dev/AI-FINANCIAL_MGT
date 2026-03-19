@@ -103,15 +103,35 @@ export default function ReportsScreen() {
     const { start, end } = getDateRangeForPreset(dateRange);
     const { data: txData } = await (supabase as any)
       .from('account_transactions')
-      .select('transaction_date, type, amount, note, bank_account_id')
+      .select('transaction_date, type, amount, note, bank_account_id, budget_category_id')
       .eq('user_id', user.id)
       .gte('transaction_date', start)
       .lte('transaction_date', end)
       .order('transaction_date', { ascending: false });
-    const rows = (txData ?? []) as { transaction_date: string; type: string; amount: number; note: string | null; bank_account_id: string }[];
+    const rows = (txData ?? []) as { transaction_date: string; type: string; amount: number; note: string | null; bank_account_id: string; budget_category_id: string | null }[];
     const accMap = new Map(accounts.map((a) => [a.id, a.name]));
-    const header = 'Date,Type,Amount,Account,Note\n';
-    const body = rows.map((r) => `${r.transaction_date},${r.type},${r.amount},"${accMap.get(r.bank_account_id) ?? ''}","${(r.note ?? '').replace(/"/g, '""')}"`).join('\n');
+    const budgetCatIds = [...new Set(rows.map((r) => r.budget_category_id).filter(Boolean))] as string[];
+    const { data: catRows } = budgetCatIds.length > 0
+      ? await supabase.from('budget_categories').select('id, name, budget_id').in('id', budgetCatIds)
+      : { data: [] as any[] };
+    const catList = (catRows ?? []) as { id: string; name: string; budget_id: string }[];
+    const budgetIds = [...new Set(catList.map((c) => c.budget_id))] as string[];
+    const { data: budgetRows } = budgetIds.length > 0
+      ? await supabase.from('budgets').select('id, name').in('id', budgetIds)
+      : { data: [] as any[] };
+    const budgetList = (budgetRows ?? []) as { id: string; name: string }[];
+    const catMap = new Map(catList.map((c) => [c.id, c]));
+    const budgetMap = new Map(budgetList.map((b) => [b.id, b.name]));
+
+    const header = 'Date,Type,Amount,Account,Budget,BudgetCategory,Note\n';
+    const body = rows.map((r) => {
+      const cat = r.budget_category_id ? catMap.get(r.budget_category_id) : undefined;
+      const budgetName = cat ? (budgetMap.get(cat.budget_id) ?? '') : '';
+      const catName = cat ? (cat.name ?? '') : '';
+      const accountName = accMap.get(r.bank_account_id) ?? '';
+      const note = (r.note ?? '').replace(/"/g, '""');
+      return `${r.transaction_date},${r.type},${r.amount},"${accountName}","${budgetName}","${catName}","${note}"`;
+    }).join('\n');
     await shareCsv(`transactions_${new Date().toISOString().slice(0, 10)}.csv`, header + body, 'transactions');
   };
 

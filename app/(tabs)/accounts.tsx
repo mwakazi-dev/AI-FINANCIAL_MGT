@@ -87,6 +87,7 @@ export default function AccountsScreen() {
   const [txToAccountId, setTxToAccountId] = useState<string | null>(null);
   const [txBudgetCategoryId, setTxBudgetCategoryId] = useState<string | null>(null);
   const [budgetCategoriesForTx, setBudgetCategoriesForTx] = useState<BudgetCategory[]>([]);
+  const [budgetCategoryNameById, setBudgetCategoryNameById] = useState<Record<string, string>>({});
   const [savingTx, setSavingTx] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [recurringTx, setRecurringTx] = useState<RecurringTransaction[]>([]);
@@ -152,6 +153,31 @@ export default function AccountsScreen() {
     setLinkedBudgets((data ?? []) as Budget[]);
   }, [selectedAccount?.id, user?.id]);
 
+  const loadBudgetCategoryNamesForSelectedAccount = useCallback(async () => {
+    if (!selectedAccount?.id || !user?.id) {
+      setBudgetCategoryNameById({});
+      return;
+    }
+    // Fetch all budgets linked to this account, then all categories under those budgets.
+    const { data: budgetRows } = await (supabase as any)
+      .from('budgets')
+      .select('id')
+      .eq('user_id', user.id)
+      .eq('bank_account_id', selectedAccount.id);
+    const budgetIds = (budgetRows ?? []).map((b: { id: string }) => b.id).filter(Boolean);
+    if (budgetIds.length === 0) {
+      setBudgetCategoryNameById({});
+      return;
+    }
+    const { data: catRows } = await (supabase as any)
+      .from('budget_categories')
+      .select('id, name')
+      .in('budget_id', budgetIds);
+    const map: Record<string, string> = {};
+    for (const c of (catRows ?? []) as { id: string; name: string }[]) map[c.id] = c.name;
+    setBudgetCategoryNameById(map);
+  }, [selectedAccount?.id, user?.id]);
+
   /** Load budget categories for the transaction date (budget linked to account, covering txDate) */
   const loadBudgetCategoriesForTx = useCallback(async () => {
     if (!selectedAccount?.id || !user?.id || txType !== 'withdrawal') {
@@ -198,6 +224,7 @@ export default function AccountsScreen() {
     if (selectedAccount) {
       loadTransactions();
       loadLinkedBudgets();
+      loadBudgetCategoryNamesForSelectedAccount();
       loadRecurring();
       loadBalanceProjection();
     } else {
@@ -205,8 +232,16 @@ export default function AccountsScreen() {
       setRecurringTx([]);
       setRecurringSuggestions([]);
       setBalanceIn30Days(null);
+      setBudgetCategoryNameById({});
     }
-  }, [selectedAccount, loadTransactions, loadLinkedBudgets, loadRecurring, loadBalanceProjection]);
+  }, [
+    selectedAccount,
+    loadTransactions,
+    loadLinkedBudgets,
+    loadBudgetCategoryNamesForSelectedAccount,
+    loadRecurring,
+    loadBalanceProjection,
+  ]);
 
   useEffect(() => {
     if (showTxForm && selectedAccount && txType === 'withdrawal') {
@@ -673,7 +708,11 @@ export default function AccountsScreen() {
                           <View style={styles.txRowLeft}>
                             <Text style={styles.txRowDesc} numberOfLines={1} ellipsizeMode="tail">{desc}</Text>
                             <Text style={[styles.txRowMeta, { color: colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
-                              {item.transaction_date} {item.reference ? ` · ${item.reference}` : ''}
+                              {item.transaction_date}
+                              {item.reference ? ` · ${item.reference}` : ''}
+                              {item.budget_category_id && budgetCategoryNameById[item.budget_category_id]
+                                ? ` · ${budgetCategoryNameById[item.budget_category_id]}`
+                                : ''}
                             </Text>
                           </View>
                           <Text style={[styles.txRowAmount, { color: amountColor }]} numberOfLines={1} ellipsizeMode="tail">
