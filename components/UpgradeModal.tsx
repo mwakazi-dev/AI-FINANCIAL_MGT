@@ -20,10 +20,26 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const { t } = useLanguage();
-  const { user } = useAuth();
+  // NOTE: We only use profile.currency to display the price meaningfully for the user.
+  const { user, profile } = useAuth();
   const { refreshSubscription } = useSubscription();
   const [loading, setLoading] = useState<'subscribe' | 'restore' | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<PlanInterval>('monthly');
+
+  const currency = (profile?.currency ?? 'USD').toString().toUpperCase();
+  const KES_PER_USD = 127;
+  const usdMonthly = 15;
+  const usdYearly = 99;
+  const kesMonthly = usdMonthly * KES_PER_USD;
+  const kesYearly = usdYearly * KES_PER_USD;
+
+  const renderPlanPrice = (interval: PlanInterval) => {
+    if (currency !== 'KES') {
+      return interval === 'monthly' ? t('premium_price_month') : t('premium_price_year');
+    }
+    if (interval === 'monthly') return `KES ${kesMonthly.toLocaleString()}/month`;
+    return `KES ${kesYearly.toLocaleString()}/year (save 45%)`;
+  };
 
   const benefits = [
     t('premium_benefit_1'),
@@ -133,7 +149,7 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
                   </View>
                   <Text style={[styles.planLabel, { color: colors.text }]}>Monthly</Text>
                 </View>
-                <Text style={[styles.planPrice, { color: colors.text }]}>{t('premium_price_month')}</Text>
+                <Text style={[styles.planPrice, { color: colors.text }]}>{renderPlanPrice('monthly')}</Text>
               </Pressable>
 
               <Pressable
@@ -152,7 +168,7 @@ export default function UpgradeModal({ visible, onClose }: UpgradeModalProps) {
                     <Text style={styles.saveBadgeText}>Save 45%</Text>
                   </View>
                 </View>
-                <Text style={[styles.planPrice, { color: colors.text }]}>{t('premium_price_year')}</Text>
+                <Text style={[styles.planPrice, { color: colors.text }]}>{renderPlanPrice('yearly')}</Text>
               </Pressable>
             </View>
 

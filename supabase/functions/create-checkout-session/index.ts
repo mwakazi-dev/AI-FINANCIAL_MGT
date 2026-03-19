@@ -57,6 +57,30 @@ Deno.serve(async (req) => {
       });
     }
 
+    // Paystack expects `amount` to match the plan pricing (in the plan's minor currency unit).
+    // For KES: common convention is cents => multiplier 100 (e.g. KES 1,905.00 => 190500).
+    const usdMonthly = parseFloat(Deno.env.get('PAYSTACK_USD_PRICE_MONTHLY') ?? '15');
+    const usdYearly = parseFloat(Deno.env.get('PAYSTACK_USD_PRICE_YEARLY') ?? '99');
+    const kesPerUsd = parseFloat(Deno.env.get('PAYSTACK_KES_PER_USD') ?? '127');
+    const kesMinorMultiplier = parseFloat(Deno.env.get('PAYSTACK_KES_MINOR_MULTIPLIER') ?? '100');
+
+    const planMonthlyMinorEnv = Deno.env.get('PAYSTACK_PLAN_AMOUNT_MONTHLY_MINOR');
+    const planYearlyMinorEnv = Deno.env.get('PAYSTACK_PLAN_AMOUNT_YEARLY_MINOR');
+    const planAmountMonthlyMinor = planMonthlyMinorEnv
+      ? Number(planMonthlyMinorEnv)
+      : Math.round(usdMonthly * kesPerUsd * kesMinorMultiplier);
+    const planAmountYearlyMinor = planYearlyMinorEnv
+      ? Number(planYearlyMinorEnv)
+      : Math.round(usdYearly * kesPerUsd * kesMinorMultiplier);
+
+    const amountMinor = interval === 'yearly' ? planAmountYearlyMinor : planAmountMonthlyMinor;
+    if (!Number.isFinite(amountMinor) || amountMinor <= 0) {
+      return new Response(JSON.stringify({ error: 'Invalid Paystack plan amount (check env vars)' }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     const res = await fetch('https://api.paystack.co/transaction/initialize', {
       method: 'POST',
       headers: {
@@ -65,7 +89,7 @@ Deno.serve(async (req) => {
       },
       body: JSON.stringify({
         email: user.email,
-        amount: 100,
+        amount: amountMinor,
         plan: planCode,
         metadata: { user_id: user.id },
         ...(body.callback_url ? {
