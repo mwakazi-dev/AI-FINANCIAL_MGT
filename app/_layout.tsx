@@ -161,6 +161,14 @@ function RootLayoutNav() {
     return () => sub.remove();
   }, [checkClipboard]);
 
+  // Also check clipboard once when user first logs in (cold start with something in clipboard)
+  useEffect(() => {
+    if (session) {
+      const timer = setTimeout(checkClipboard, 1500);
+      return () => clearTimeout(timer);
+    }
+  }, [!!session]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // When auth is ready, wait 1.2s then signal splash to exit
   useEffect(() => {
     if (loading) return;
