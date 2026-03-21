@@ -5,8 +5,9 @@ import { Stack, useRouter, type ErrorBoundaryProps } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect, useCallback, useState } from 'react';
-import { View, Text, ScrollView, Pressable, StyleSheet, LogBox } from 'react-native';
+import { useEffect, useCallback, useState, useRef } from 'react';
+import { View, Text, ScrollView, Pressable, StyleSheet, LogBox, AppState, type AppStateStatus } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 
 // Suppress "Camera not available on simulator" - we handle it gracefully in receipt capture
 LogBox.ignoreLogs(['Camera not available']);
@@ -23,9 +24,12 @@ import {
 import { supabase } from '@/lib/supabase';
 import { SubscriptionProvider, useSubscription } from '@/contexts/SubscriptionContext';
 import { TourProvider, useTour } from '@/contexts/TourContext';
+import { PaymentCaptureProvider, usePaymentCapture } from '@/contexts/PaymentCaptureContext';
 import AuthScreen from '@/components/AuthScreen';
 import TourOverlay from '@/components/TourOverlay';
 import AnimatedSplash from '@/components/AnimatedSplash';
+import PaymentCaptureModal from '@/components/PaymentCaptureModal';
+import { suggestTransactionFromSms } from '@/lib/mpesaSmsParser';
 
 /** Shown when the app crashes so you can screenshot the error (no USB/adb needed). */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
@@ -104,7 +108,9 @@ export default function RootLayout() {
         <AuthProvider>
           <SubscriptionProvider>
             <TourProvider>
-              <RootLayoutNav />
+              <PaymentCaptureProvider>
+                <RootLayoutNav />
+              </PaymentCaptureProvider>
             </TourProvider>
           </SubscriptionProvider>
         </AuthProvider>
@@ -121,9 +127,39 @@ function RootLayoutNav() {
   const { t } = useLanguage();
   const { refreshSubscription } = useSubscription();
   const { completed, tourEnabled, startTour } = useTour();
+  const { setPending } = usePaymentCapture();
 
   const [showSplash, setShowSplash] = useState(true);
   const [splashReady, setSplashReady] = useState(false);
+
+  // ── Clipboard detection ──────────────────────────────────────────────────
+  const lastClipboardRef = useRef<string>('');
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+
+  const checkClipboard = useCallback(async () => {
+    if (!session) return;
+    try {
+      const text = await Clipboard.getStringAsync();
+      if (!text || text === lastClipboardRef.current || text.length > 2000) return;
+      lastClipboardRef.current = text;
+      const sug = suggestTransactionFromSms('clipboard-0', text, Date.now());
+      if (!sug) return;
+      setPending({ suggestion: sug, source: 'clipboard' });
+    } catch {
+      // clipboard unavailable — ignore silently
+    }
+  }, [session, setPending]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
+      const prev = appStateRef.current;
+      appStateRef.current = next;
+      if (prev.match(/inactive|background/) && next === 'active') {
+        checkClipboard();
+      }
+    });
+    return () => sub.remove();
+  }, [checkClipboard]);
 
   // When auth is ready, wait 1.2s then signal splash to exit
   useEffect(() => {
@@ -158,28 +194,48 @@ function RootLayoutNav() {
         await handleAuthCallback(url);
         return;
       }
-      const { path } = Linking.parse(url);
-      if (path === 'payment-complete') {
+      const parsed = Linking.parse(url);
+      if (parsed.path === 'payment-complete') {
         await refreshSubscription();
         router.replace('/(tabs)');
+        return;
+      }
+      // Android share intent: aifinancialmgt://share?text=<encoded text>
+      if (parsed.path === 'share' && parsed.queryParams?.text) {
+        const sharedText = decodeURIComponent(String(parsed.queryParams.text));
+        const sug = suggestTransactionFromSms('share-0', sharedText, Date.now());
+        if (sug) {
+          setPending({ suggestion: sug, source: 'share' });
+        }
+        return;
       }
     },
-    [router, refreshSubscription, handleAuthCallback]
+    [router, refreshSubscription, handleAuthCallback, setPending]
   );
+
+  // Cold-start share intent (app launched via Share sheet)
+  useEffect(() => {
+    Linking.getInitialURL().then((url) => {
+      if (!url) return;
+      if (isAuthCallbackUrl(url)) {
+        handleAuthCallback(url);
+        return;
+      }
+      const parsed = Linking.parse(url);
+      if (parsed.path === 'share' && parsed.queryParams?.text) {
+        const sharedText = decodeURIComponent(String(parsed.queryParams.text));
+        const sug = suggestTransactionFromSms('share-cold-0', sharedText, Date.now());
+        if (sug) setPending({ suggestion: sug, source: 'share' });
+      }
+    });
+  }, [handleAuthCallback, setPending]);
 
   useEffect(() => {
     const sub = Linking.addEventListener('url', handleDeepLink);
     return () => sub.remove();
   }, [handleDeepLink]);
 
-  // Handle app opened from email link (cold start)
-  useEffect(() => {
-    Linking.getInitialURL().then((url) => {
-      if (url && isAuthCallbackUrl(url)) {
-        handleAuthCallback(url);
-      }
-    });
-  }, [handleAuthCallback]);
+  // Note: cold-start URL handled inside handleDeepLink above (consolidated)
 
   useEffect(() => {
     if (!loading && session && !completed && tourEnabled) {
@@ -209,11 +265,12 @@ function RootLayoutNav() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
         <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ title: t('settings'), presentation: 'modal' }} />
-        <Stack.Screen name="terms" options={{ headerShown: false }} />
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="modal" options={{ title: t('settings'), presentation: 'modal' }} />
+          <Stack.Screen name="terms" options={{ headerShown: false }} />
         </Stack>
         {session && <TourOverlay />}
+        {session && <PaymentCaptureModal />}
       </ThemeProvider>
     </GestureHandlerRootView>
   );

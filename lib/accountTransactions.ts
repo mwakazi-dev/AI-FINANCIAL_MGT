@@ -4,6 +4,7 @@
  */
 import { supabase } from '@/lib/supabase';
 import type { AccountTransaction } from '@/types/database';
+import { normalizeTransactionRef } from '@/lib/transactionRefs';
 
 export type TransactionType = 'deposit' | 'withdrawal' | 'transfer';
 
@@ -33,6 +34,22 @@ export async function fetchTransactionsForAccount(
 }
 
 /** All transactions that involve this account (as source or transfer destination) */
+/** Normalized reference keys already saved on this account (for import dedupe). */
+export async function fetchReferenceKeysForAccount(accountId: string): Promise<Set<string>> {
+  const { data, error } = await (supabase
+    .from('account_transactions') as any)
+    .select('reference')
+    .eq('bank_account_id', accountId)
+    .not('reference', 'is', null);
+  if (error || !data) return new Set();
+  const set = new Set<string>();
+  for (const row of data as { reference: string }[]) {
+    const k = normalizeTransactionRef(row.reference);
+    if (k) set.add(k);
+  }
+  return set;
+}
+
 export async function fetchAllActivityForAccount(
   accountId: string
 ): Promise<AccountTransaction[]> {

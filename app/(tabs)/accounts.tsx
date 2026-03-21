@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   StyleSheet, ScrollView, View, Text, Pressable,
   TextInput, Alert, ActivityIndicator, Modal, SafeAreaView,
-  FlatList,
+  FlatList, Platform, Switch,
 } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
 import { useTourTarget } from '@/contexts/TourContext';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
@@ -16,6 +18,7 @@ import type { Budget, BudgetCategory } from '@/types/database';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   fetchAllActivityForAccount,
+  fetchReferenceKeysForAccount,
   addAccountTransaction,
   deleteAccountTransaction,
   type TransactionType,
@@ -33,6 +36,14 @@ import {
 import { projectBalance } from '@/lib/balancePrediction';
 import { learnCategory, suggestCategoryForNote } from '@/lib/categoryLearning';
 import { pickReceiptImage, captureReceiptPhoto, extractReceiptData } from '@/lib/receiptCapture';
+import {
+  isAndroidSmsImportSupported,
+  requestReadSmsPermission,
+  listInboxSms,
+} from '@/lib/androidSms';
+import { suggestTransactionFromSms, isLikelyTrustedPaymentSender, type SmsTxSuggestion } from '@/lib/mpesaSmsParser';
+import { normalizeTransactionRef } from '@/lib/transactionRefs';
+import { parseTransactionCsv, type CsvTxSuggestion } from '@/lib/csvTransactionImport';
 
 const ACCOUNT_TYPES: { value: BankAccount['account_type']; label: string; emoji: string }[] = [
   { value: 'checking',   label: 'Checking',   emoji: '💳' },
@@ -95,6 +106,19 @@ export default function AccountsScreen() {
   const [recurringSuggestions, setRecurringSuggestions] = useState<Awaited<ReturnType<typeof suggestRecurringFromHistory>>>([]);
   const [balanceIn30Days, setBalanceIn30Days] = useState<number | null>(null);
   const [extractingReceipt, setExtractingReceipt] = useState(false);
+  const [showSmsImport, setShowSmsImport] = useState(false);
+  const [smsLoading, setSmsLoading] = useState(false);
+  const [smsRows, setSmsRows] = useState<SmsTxSuggestion[]>([]);
+  const [smsSelected, setSmsSelected] = useState<Record<string, boolean>>({});
+  const [smsImporting, setSmsImporting] = useState(false);
+  const [smsStrictSenders, setSmsStrictSenders] = useState(true);
+  const [smsScanMeta, setSmsScanMeta] = useState<string | null>(null);
+  const [showCsvImport, setShowCsvImport] = useState(false);
+  const [csvRows, setCsvRows] = useState<CsvTxSuggestion[]>([]);
+  const [csvSelected, setCsvSelected] = useState<Record<string, boolean>>({});
+  const [csvLoading, setCsvLoading] = useState(false);
+  const [csvImporting, setCsvImporting] = useState(false);
+  const [csvParseInfo, setCsvParseInfo] = useState<string | null>(null);
 
   const tourRef = useRef<View>(null);
   useTourTarget('accounts', tourRef as any);
@@ -310,6 +334,249 @@ export default function AccountsScreen() {
         Alert.alert(t('error'), msg || 'Something went wrong. Try again or enter manually.');
       }
     }
+  };
+
+  const openSmsImport = () => {
+    if (!selectedAccount) return;
+    if (!isAndroidSmsImportSupported()) {
+      Alert.alert(t('error'), t('sms_import_unavailable'));
+      return;
+    }
+    setSmsRows([]);
+    setSmsSelected({});
+    setSmsScanMeta(null);
+    setShowSmsImport(true);
+  };
+
+  const openCsvImport = () => {
+    if (!selectedAccount) return;
+    setCsvRows([]);
+    setCsvSelected({});
+    setCsvParseInfo(null);
+    setShowCsvImport(true);
+  };
+
+  const scanSmsInbox = async () => {
+    if (!selectedAccount) return;
+    setSmsLoading(true);
+    setSmsScanMeta(null);
+    try {
+      const granted = await requestReadSmsPermission();
+      if (!granted) {
+        Alert.alert(t('error'), t('sms_import_permission_denied'));
+        return;
+      }
+      const existingRefs = await fetchReferenceKeysForAccount(selectedAccount.id);
+      const minDate = Date.now() - 120 * 86400000;
+      const raw = await listInboxSms(500, minDate);
+      const seenIds = new Set<string>();
+      const batchRefs = new Set<string>();
+      const suggestions: SmsTxSuggestion[] = [];
+      let excludedStrict = 0;
+      let excludedDupDb = 0;
+      let excludedDupBatch = 0;
+
+      for (const row of raw) {
+        const id = String(row._id);
+        if (seenIds.has(id)) continue;
+        const body = row.body ?? '';
+        const addr = row.address ?? '';
+
+        if (smsStrictSenders && !isLikelyTrustedPaymentSender(addr, body)) {
+          excludedStrict += 1;
+          continue;
+        }
+
+        const sug = suggestTransactionFromSms(id, body, row.date);
+        if (!sug) continue;
+
+        const refKey = normalizeTransactionRef(sug.reference);
+        if (refKey) {
+          if (existingRefs.has(refKey)) {
+            excludedDupDb += 1;
+            continue;
+          }
+          if (batchRefs.has(refKey)) {
+            excludedDupBatch += 1;
+            continue;
+          }
+          batchRefs.add(refKey);
+        }
+
+        seenIds.add(id);
+        suggestions.push(sug);
+      }
+
+      suggestions.sort(
+        (a, b) =>
+          b.transaction_date.localeCompare(a.transaction_date) || String(b.smsId).localeCompare(String(a.smsId))
+      );
+      setSmsRows(suggestions);
+      const init: Record<string, boolean> = {};
+      for (const s of suggestions) init[s.smsId] = true;
+      setSmsSelected(init);
+
+      const meta = t('sms_import_stats')
+        .replace('{strict}', String(excludedStrict))
+        .replace('{dupdb}', String(excludedDupDb))
+        .replace('{dupinbox}', String(excludedDupBatch));
+      if (excludedStrict + excludedDupDb + excludedDupBatch > 0) {
+        setSmsScanMeta(meta);
+      }
+
+      if (suggestions.length === 0) {
+        Alert.alert('', excludedStrict + excludedDupDb + excludedDupBatch > 0 ? meta : t('sms_import_none'));
+      }
+    } catch (e) {
+      Alert.alert(t('error'), e instanceof Error ? e.message : String(e));
+    } finally {
+      setSmsLoading(false);
+    }
+  };
+
+  const pickCsvFile = async () => {
+    if (!selectedAccount) return;
+    setCsvLoading(true);
+    setCsvParseInfo(null);
+    try {
+      const pick = await DocumentPicker.getDocumentAsync({
+        type: ['text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel'],
+        copyToCacheDirectory: true,
+      });
+      if (pick.canceled) return;
+      const uri = pick.assets?.[0]?.uri;
+      if (!uri) {
+        Alert.alert(t('error'), t('csv_import_need_file'));
+        return;
+      }
+      const content = await FileSystem.readAsStringAsync(uri, { encoding: 'utf8' });
+      const existingRefs = await fetchReferenceKeysForAccount(selectedAccount.id);
+      const result = parseTransactionCsv(content, existingRefs);
+      const summary = t('csv_import_summary')
+        .replace('{ok}', String(result.rows.length))
+        .replace('{dup}', String(result.skippedDuplicates))
+        .replace('{bad}', String(result.skippedInvalid))
+        .replace('{xfer}', String(result.skippedTransfers));
+      const warn = result.warnings.length ? ` ${result.warnings.join(' ')}` : '';
+      setCsvParseInfo(summary + warn);
+      setCsvRows(result.rows);
+      const init: Record<string, boolean> = {};
+      for (const r of result.rows) init[r.rowId] = true;
+      setCsvSelected(init);
+      if (result.rows.length === 0) {
+        Alert.alert('', result.warnings[0] ?? t('csv_import_empty'));
+      }
+    } catch (e) {
+      Alert.alert(t('error'), e instanceof Error ? e.message : String(e));
+    } finally {
+      setCsvLoading(false);
+    }
+  };
+
+  const toggleCsvRow = (id: string) => {
+    setCsvSelected((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const importSelectedCsv = async () => {
+    if (!selectedAccount || !user?.id) return;
+    const picked = csvRows.filter((r) => csvSelected[r.rowId]);
+    if (picked.length === 0) {
+      Alert.alert(t('error'), t('sms_import_none_selected'));
+      return;
+    }
+    const limit = await checkTransactionLimit(user.id);
+    if (!limit.allowed) {
+      setShowUpgrade(true);
+      return;
+    }
+    const remaining =
+      limit.tier === 'premium' ? picked.length : Math.max(0, limit.limit - limit.current);
+    const toSave = picked.slice(0, remaining);
+    if (toSave.length === 0) {
+      setShowUpgrade(true);
+      return;
+    }
+    if (toSave.length < picked.length) {
+      Alert.alert(
+        '',
+        t('sms_import_limit').replace('{have}', String(toSave.length)).replace('{want}', String(picked.length))
+      );
+    }
+    setCsvImporting(true);
+    let okCount = 0;
+    for (const s of toSave) {
+      const r = await addAccountTransaction(user.id, {
+        bank_account_id: selectedAccount.id,
+        type: s.type,
+        amount: s.amount,
+        reference: s.reference,
+        note: s.note,
+        transaction_date: s.transaction_date,
+      });
+      if (r.success) okCount += 1;
+    }
+    setCsvImporting(false);
+    setShowCsvImport(false);
+    loadTransactions();
+    const list = await loadAccounts();
+    if (selectedAccount) {
+      const updated = list.find((a) => a.id === selectedAccount.id);
+      if (updated) setSelectedAccount(updated);
+    }
+    Alert.alert(t('done'), t('sms_import_saved').replace('{n}', String(okCount)));
+  };
+
+  const toggleSmsRow = (id: string) => {
+    setSmsSelected((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const importSelectedSms = async () => {
+    if (!selectedAccount || !user?.id) return;
+    const picked = smsRows.filter((r) => smsSelected[r.smsId]);
+    if (picked.length === 0) {
+      Alert.alert(t('error'), t('sms_import_none_selected'));
+      return;
+    }
+    const limit = await checkTransactionLimit(user.id);
+    if (!limit.allowed) {
+      setShowUpgrade(true);
+      return;
+    }
+    const remaining =
+      limit.tier === 'premium' ? picked.length : Math.max(0, limit.limit - limit.current);
+    const toSave = picked.slice(0, remaining);
+    if (toSave.length === 0) {
+      setShowUpgrade(true);
+      return;
+    }
+    if (toSave.length < picked.length) {
+      Alert.alert(
+        '',
+        t('sms_import_limit').replace('{have}', String(toSave.length)).replace('{want}', String(picked.length))
+      );
+    }
+    setSmsImporting(true);
+    let okCount = 0;
+    for (const s of toSave) {
+      const r = await addAccountTransaction(user.id, {
+        bank_account_id: selectedAccount.id,
+        type: s.type,
+        amount: s.amount,
+        reference: s.reference,
+        note: s.note,
+        transaction_date: s.transaction_date,
+      });
+      if (r.success) okCount += 1;
+    }
+    setSmsImporting(false);
+    setShowSmsImport(false);
+    loadTransactions();
+    const list = await loadAccounts();
+    if (selectedAccount) {
+      const updated = list.find((a) => a.id === selectedAccount.id);
+      if (updated) setSelectedAccount(updated);
+    }
+    Alert.alert(t('done'), t('sms_import_saved').replace('{n}', String(okCount)));
   };
 
   const addRecurringFromSuggestion = async (s: Awaited<ReturnType<typeof suggestRecurringFromHistory>>[number]) => {
@@ -682,9 +949,23 @@ export default function AccountsScreen() {
               <View style={styles.detailSection}>
                 <View style={styles.detailSectionHeader}>
                   <Text style={[styles.detailSectionTitle, { color: colors.text }]}>{t('tx_activity')}</Text>
-                  <Pressable style={[styles.recordTxBtn, { backgroundColor: colors.tint }]} onPress={() => setShowTxForm(true)}>
-                    <Text style={styles.recordTxBtnText}>+ {t('tx_add_record')}</Text>
-                  </Pressable>
+                  <View style={styles.detailHeaderActions}>
+                    <Pressable
+                      style={[styles.recordTxBtn, styles.smsOutlineBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
+                      onPress={openCsvImport}>
+                      <Text style={[styles.recordTxBtnText, { color: colors.tint, fontSize: 12 }]}>{t('csv_import')}</Text>
+                    </Pressable>
+                    {Platform.OS === 'android' && (
+                      <Pressable
+                        style={[styles.recordTxBtn, styles.smsOutlineBtn, { borderColor: colors.tint, backgroundColor: colors.card }]}
+                        onPress={openSmsImport}>
+                        <Text style={[styles.recordTxBtnText, { color: colors.tint, fontSize: 12 }]}>{t('sms_import')}</Text>
+                      </Pressable>
+                    )}
+                    <Pressable style={[styles.recordTxBtn, { backgroundColor: colors.tint }]} onPress={() => setShowTxForm(true)}>
+                      <Text style={styles.recordTxBtnText}>+ {t('tx_add_record')}</Text>
+                    </Pressable>
+                  </View>
                 </View>
                 {loadingTx ? (
                   <ActivityIndicator color={colors.tint} style={{ marginVertical: 24 }} />
@@ -739,7 +1020,7 @@ export default function AccountsScreen() {
             </>
           ) : (
             <ScrollView contentContainerStyle={styles.txFormContent} keyboardShouldPersistTaps="handled">
-              <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
+              <View style={{ flexDirection: 'row', gap: 10, marginBottom: 10 }}>
                 <Pressable
                   style={[styles.recordTxBtn, { flex: 1, backgroundColor: colors.tintMuted }]}
                   onPress={() => handleReceiptCapture(false)}
@@ -753,6 +1034,18 @@ export default function AccountsScreen() {
                   {extractingReceipt ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.recordTxBtnText}>{t('receipt_from_photo')}</Text>}
                 </Pressable>
               </View>
+              <Pressable
+                style={[styles.recordTxBtn, { width: '100%', marginBottom: 8, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }]}
+                onPress={openCsvImport}>
+                <Text style={[styles.recordTxBtnText, { color: colors.tint }]}>{t('csv_import')}</Text>
+              </Pressable>
+              {Platform.OS === 'android' && (
+                <Pressable
+                  style={[styles.recordTxBtn, { width: '100%', marginBottom: 12, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }]}
+                  onPress={openSmsImport}>
+                  <Text style={[styles.recordTxBtnText, { color: colors.tint }]}>{t('sms_import')}</Text>
+                </Pressable>
+              )}
               <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>{t('tx_add_record')}</Text>
               <View style={styles.txTypeRow}>
                 {TX_TYPES.map((opt) => (
@@ -840,7 +1133,7 @@ export default function AccountsScreen() {
                         onPress={() => { setTxBudgetCategoryId(cat.id); setTxCategorySuggestionReason(null); }}>
                         <Text style={[styles.transferAccountName, { color: colors.text }]}>{cat.name}</Text>
                         <Text style={[styles.transferAccountBal, { color: colors.textSecondary }]}>
-                          {cat.currency ?? defaultCurrency} {Number(cat.planned_amount).toLocaleString()}
+                          {selectedAccount?.currency ?? profile?.currency ?? 'USD'}{' '}{Number(cat.planned_amount).toLocaleString()}
                         </Text>
                       </Pressable>
                     ))}
@@ -879,6 +1172,223 @@ export default function AccountsScreen() {
           )}
         </SafeAreaView>
       </Modal>
+
+      <Modal visible={showSmsImport} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowSmsImport(false)}>
+        <SafeAreaView style={[styles.modalContainer, { backgroundColor: colors.background }]}>
+          <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>{t('sms_import_title')}</Text>
+            <Pressable onPress={() => setShowSmsImport(false)}>
+              <Text style={[styles.modalClose, { color: colors.tint }]}>{t('done')}</Text>
+            </Pressable>
+          </View>
+          <Text style={[styles.smsHint, { color: colors.textSecondary }]}>
+            {selectedAccount?.name ? `${selectedAccount.name} · ` : ''}
+            {t('sms_import_hint')}
+          </Text>
+          <View style={[styles.smsStrictRow, { borderColor: colors.border, backgroundColor: colors.card }]}>
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={[styles.smsStrictTitle, { color: colors.text }]}>{t('sms_strict_senders')}</Text>
+              <Text style={[styles.smsStrictSub, { color: colors.textSecondary }]}>{t('sms_strict_senders_hint')}</Text>
+            </View>
+            <Switch
+              value={smsStrictSenders}
+              onValueChange={setSmsStrictSenders}
+              trackColor={{ false: colors.border, true: colors.tintMuted }}
+              thumbColor={smsStrictSenders ? colors.tint : colors.textSecondary}
+            />
+          </View>
+          {!!smsScanMeta && (
+            <Text style={[styles.smsScanMeta, { color: colors.textSecondary }]}>{smsScanMeta}</Text>
+          )}
+          <Pressable
+            style={[styles.saveBtn, { backgroundColor: colors.tint, marginHorizontal: 20, marginBottom: 12 }]}
+            onPress={scanSmsInbox}
+            disabled={smsLoading || smsImporting}>
+            {smsLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>{t('sms_import_scan')}</Text>}
+          </Pressable>
+          {smsRows.length > 0 && (
+            <View style={styles.smsSelectRow}>
+              <Pressable onPress={() => {
+                const all: Record<string, boolean> = {};
+                for (const s of smsRows) all[s.smsId] = true;
+                setSmsSelected(all);
+              }}>
+                <Text style={{ color: colors.tint, fontWeight: '700' }}>{t('sms_import_select_all')}</Text>
+              </Pressable>
+              <Pressable onPress={() => {
+                const none: Record<string, boolean> = {};
+                for (const s of smsRows) none[s.smsId] = false;
+                setSmsSelected(none);
+              }}>
+                <Text style={{ color: colors.textSecondary, fontWeight: '700' }}>{t('sms_import_clear')}</Text>
+              </Pressable>
+            </View>
+          )}
+          <FlatList
+            style={{ flex: 1 }}
+            data={smsRows}
+            keyExtractor={(item) => item.smsId}
+            contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
+            ListEmptyComponent={
+              smsLoading ? (
+                <Text style={{ textAlign: 'center', color: colors.textSecondary, marginTop: 24 }}>{t('sms_import_loading')}</Text>
+              ) : null
+            }
+            renderItem={({ item }) => {
+              const on = !!smsSelected[item.smsId];
+              return (
+                <Pressable
+                  onPress={() => toggleSmsRow(item.smsId)}
+                  style={[
+                    styles.smsCard,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: on ? colors.tint : colors.border,
+                      borderWidth: on ? 2 : 1,
+                    },
+                  ]}>
+                  <View style={styles.smsCardTop}>
+                    <Text style={[styles.smsCardAmount, { color: item.type === 'deposit' ? colors.positive : colors.negative }]}>
+                      {item.type === 'deposit' ? '+' : '−'}
+                      {selectedAccount?.currency ?? profile?.currency ?? 'USD'}{' '}
+                      {item.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </Text>
+                    <Text style={[styles.smsCardType, { color: colors.textSecondary }]}>
+                      {item.type === 'deposit' ? t('tx_deposit') : t('tx_withdrawal')} · {item.transaction_date}
+                    </Text>
+                  </View>
+                  {item.reference ? (
+                    <Text style={[styles.smsCardRef, { color: colors.text }]} numberOfLines={1}>
+                      {item.reference}
+                    </Text>
+                  ) : null}
+                  <Text style={[styles.smsCardPreview, { color: colors.textSecondary }]} numberOfLines={3}>
+                    {item.preview}
+                  </Text>
+                </Pressable>
+              );
+            }}
+          />
+          {smsRows.length > 0 && (
+            <View style={[styles.smsFooter, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
+              <Pressable
+                style={[styles.saveBtn, { backgroundColor: colors.tint, flex: 1 }]}
+                onPress={importSelectedSms}
+                disabled={smsImporting}>
+                {smsImporting ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.saveBtnText}>{t('sms_import_add')}</Text>
+                )}
+              </Pressable>
+            </View>
+          )}
+        </SafeAreaView>
+      </Modal>
+
+      <Modal visible={showCsvImport} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowCsvImport(false)}>
+        <SafeAreaView style={[styles.modalContainer, { backgroundColor: colors.background }]}>
+          <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>{t('csv_import_title')}</Text>
+            <Pressable onPress={() => setShowCsvImport(false)}>
+              <Text style={[styles.modalClose, { color: colors.tint }]}>{t('done')}</Text>
+            </Pressable>
+          </View>
+          <Text style={[styles.smsHint, { color: colors.textSecondary }]}>
+            {selectedAccount?.name ? `${selectedAccount.name} · ` : ''}
+            {t('csv_import_hint')}
+          </Text>
+          <Pressable
+            style={[styles.saveBtn, { backgroundColor: colors.tint, marginHorizontal: 20, marginBottom: 12 }]}
+            onPress={pickCsvFile}
+            disabled={csvLoading || csvImporting}>
+            {csvLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>{t('csv_import_pick')}</Text>}
+          </Pressable>
+          {!!csvParseInfo && (
+            <Text style={[styles.smsScanMeta, { color: colors.textSecondary, marginBottom: 8 }]}>{csvParseInfo}</Text>
+          )}
+          {csvRows.length > 0 && (
+            <View style={styles.smsSelectRow}>
+              <Pressable
+                onPress={() => {
+                  const all: Record<string, boolean> = {};
+                  for (const s of csvRows) all[s.rowId] = true;
+                  setCsvSelected(all);
+                }}>
+                <Text style={{ color: colors.tint, fontWeight: '700' }}>{t('sms_import_select_all')}</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  const none: Record<string, boolean> = {};
+                  for (const s of csvRows) none[s.rowId] = false;
+                  setCsvSelected(none);
+                }}>
+                <Text style={{ color: colors.textSecondary, fontWeight: '700' }}>{t('sms_import_clear')}</Text>
+              </Pressable>
+            </View>
+          )}
+          <FlatList
+            style={{ flex: 1 }}
+            data={csvRows}
+            keyExtractor={(item) => item.rowId}
+            contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
+            ListEmptyComponent={
+              csvLoading ? (
+                <Text style={{ textAlign: 'center', color: colors.textSecondary, marginTop: 24 }}>{t('loading')}</Text>
+              ) : null
+            }
+            renderItem={({ item }) => {
+              const on = !!csvSelected[item.rowId];
+              return (
+                <Pressable
+                  onPress={() => toggleCsvRow(item.rowId)}
+                  style={[
+                    styles.smsCard,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: on ? colors.tint : colors.border,
+                      borderWidth: on ? 2 : 1,
+                    },
+                  ]}>
+                  <View style={styles.smsCardTop}>
+                    <Text style={[styles.smsCardAmount, { color: item.type === 'deposit' ? colors.positive : colors.negative }]}>
+                      {item.type === 'deposit' ? '+' : '−'}
+                      {selectedAccount?.currency ?? profile?.currency ?? 'USD'}{' '}
+                      {item.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </Text>
+                    <Text style={[styles.smsCardType, { color: colors.textSecondary }]}>
+                      {item.type === 'deposit' ? t('tx_deposit') : t('tx_withdrawal')} · {item.transaction_date}
+                    </Text>
+                  </View>
+                  {item.reference ? (
+                    <Text style={[styles.smsCardRef, { color: colors.text }]} numberOfLines={1}>
+                      {item.reference}
+                    </Text>
+                  ) : null}
+                  <Text style={[styles.smsCardPreview, { color: colors.textSecondary }]} numberOfLines={3}>
+                    {item.preview}
+                  </Text>
+                </Pressable>
+              );
+            }}
+          />
+          {csvRows.length > 0 && (
+            <View style={[styles.smsFooter, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
+              <Pressable
+                style={[styles.saveBtn, { backgroundColor: colors.tint, flex: 1 }]}
+                onPress={importSelectedCsv}
+                disabled={csvImporting}>
+                {csvImporting ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.saveBtnText}>{t('sms_import_add')}</Text>
+                )}
+              </Pressable>
+            </View>
+          )}
+        </SafeAreaView>
+      </Modal>
+
       <UpgradeModal visible={showUpgrade} onClose={() => setShowUpgrade(false)} />
     </View>
   );
@@ -965,9 +1475,11 @@ const styles = StyleSheet.create({
   linkedBudgetsLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
   linkedBudgetsNames: { fontSize: 14, fontWeight: '600' },
   detailSection: { flex: 1, paddingHorizontal: 20, paddingTop: 16 },
-  detailSectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  detailSectionTitle: { fontSize: 18, fontWeight: '700' },
+  detailSectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8 },
+  detailHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, flexWrap: 'wrap', justifyContent: 'flex-end' },
+  detailSectionTitle: { fontSize: 18, fontWeight: '700', flexShrink: 1 },
   recordTxBtn: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 14 },
+  smsOutlineBtn: { borderWidth: 1 },
   recordTxBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
   txEmpty: { borderRadius: 16, borderWidth: 1, borderStyle: 'dashed', padding: 24, alignItems: 'center', gap: 6 },
   txEmptyEmoji: { fontSize: 32 },
@@ -995,4 +1507,25 @@ const styles = StyleSheet.create({
   txFormSaveText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   deleteAccountWrap: { paddingVertical: 16, paddingHorizontal: 20, alignItems: 'center', marginTop: 8 },
   deleteAccountText: { fontSize: 14, fontWeight: '600' },
+  smsHint: { fontSize: 13, lineHeight: 19, marginHorizontal: 20, marginBottom: 16 },
+  smsStrictRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 20,
+    marginBottom: 12,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  smsStrictTitle: { fontSize: 14, fontWeight: '700' },
+  smsStrictSub: { fontSize: 11, lineHeight: 15, marginTop: 4 },
+  smsScanMeta: { fontSize: 11, lineHeight: 16, marginHorizontal: 20, marginBottom: 8 },
+  smsSelectRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 20, marginBottom: 12 },
+  smsCard: { borderRadius: 14, padding: 14, marginBottom: 10 },
+  smsCardTop: { marginBottom: 6 },
+  smsCardAmount: { fontSize: 18, fontWeight: '800' },
+  smsCardType: { fontSize: 12, fontWeight: '600', marginTop: 2 },
+  smsCardRef: { fontSize: 13, fontWeight: '700', marginBottom: 4 },
+  smsCardPreview: { fontSize: 12, lineHeight: 17 },
+  smsFooter: { paddingHorizontal: 20, paddingVertical: 16, borderTopWidth: StyleSheet.hairlineWidth },
 });

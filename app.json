@@ -2,7 +2,7 @@
   "expo": {
     "name": "Valmo",
     "slug": "ai-financial-mgt",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "orientation": "portrait",
     "icon": "./assets/images/logo.png",
     "scheme": "aifinancialmgt",
@@ -15,11 +15,12 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.valmo.app",
-      "buildNumber": "10"
+      "buildNumber": "11"
     },
     "android": {
       "package": "com.valmo.app",
-      "versionCode": 10,
+      "versionCode": 11,
+      "permissions": ["READ_SMS"],
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
@@ -27,7 +28,15 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "intentFilters": [
+        {
+          "action": "android.intent.action.SEND",
+          "data": [{ "mimeType": "text/plain" }],
+          "category": ["android.intent.category.DEFAULT"],
+          "autoVerify": false
+        }
+      ]
     },
     "web": {
       "bundler": "metro",

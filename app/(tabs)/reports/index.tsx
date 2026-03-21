@@ -19,6 +19,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 import { addAccountTransaction } from '@/lib/accountTransactions';
+import { parseCsvLine, detectCsvDelimiter } from '@/lib/csvParse';
 import { checkTransactionLimit } from '@/lib/subscription';
 import {
   loadReportsData,
@@ -283,7 +284,8 @@ export default function ReportsScreen() {
     try {
       const content = await FileSystem.readAsStringAsync(pick.assets[0].uri, { encoding: 'utf8' });
       const lines = content.split(/\r?\n/).filter((l) => l.trim());
-      const headerParts = parseCsvLine(lines[0]).map((h) => h.toLowerCase().trim());
+      const delim = detectCsvDelimiter(lines[0]);
+      const headerParts = parseCsvLine(lines[0], delim).map((h) => h.toLowerCase().trim());
       const dateIdx = headerParts.findIndex((h) => h === 'date');
       const typeIdx = headerParts.findIndex((h) => h === 'type');
       const amountIdx = headerParts.findIndex((h) => h === 'amount');
@@ -297,7 +299,7 @@ export default function ReportsScreen() {
       const defaultAccountId = accounts[0].id;
       let imported = 0;
       for (let i = 1; i < lines.length; i++) {
-        const parts = parseCsvLine(lines[i]);
+        const parts = parseCsvLine(lines[i], delim);
         const date = parts[dIdx]?.trim().slice(0, 10) || new Date().toISOString().slice(0, 10);
         const typeRaw = parts[tIdx]?.trim().toLowerCase() || 'deposit';
         const type = typeRaw.includes('withdraw') ? 'withdrawal' : (typeRaw.includes('transfer') ? 'transfer' : 'deposit');
@@ -513,25 +515,6 @@ export default function ReportsScreen() {
       </Modal>
     </View>
   );
-}
-
-function parseCsvLine(line: string): string[] {
-  const out: string[] = [];
-  let cur = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (c === '"') {
-      inQuotes = !inQuotes;
-    } else if ((c === ',' && !inQuotes) || c === '\n') {
-      out.push(cur.trim());
-      cur = '';
-    } else {
-      cur += c;
-    }
-  }
-  out.push(cur.trim());
-  return out;
 }
 
 const styles = StyleSheet.create({
