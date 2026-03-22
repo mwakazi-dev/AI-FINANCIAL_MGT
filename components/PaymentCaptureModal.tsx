@@ -26,15 +26,17 @@ import { useAuth } from '@/contexts/AuthContext';
 import { usePaymentCapture } from '@/contexts/PaymentCaptureContext';
 import { addAccountTransaction } from '@/lib/accountTransactions';
 import { checkTransactionLimit } from '@/lib/subscription';
-import { supabase } from '@/lib/supabase';
+import { supabase, ensureSession } from '@/lib/supabase';
 import type { BankAccount } from '@/types/database';
+import type { SmsTxSuggestion } from '@/lib/mpesaSmsParser';
+import { matchBankAccountToSms } from '@/lib/smsAccountMatch';
 import UpgradeModal from '@/components/UpgradeModal';
 
 export default function PaymentCaptureModal() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const { t } = useLanguage();
-  const { user, profile } = useAuth();
+  const { user, profile, session } = useAuth();
   const { pending, dismiss } = usePaymentCapture();
 
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
@@ -46,19 +48,25 @@ export default function PaymentCaptureModal() {
   const [saving, setSaving] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
 
-  const loadAccounts = useCallback(async () => {
-    if (!user?.id) return;
-    const { data } = await (supabase as any)
-      .from('bank_accounts')
-      .select('*')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: true });
-    const list = (data ?? []) as BankAccount[];
-    setAccounts(list);
-    if (list.length > 0 && !selectedAccountId) {
-      setSelectedAccountId(list[0].id);
-    }
-  }, [user?.id, selectedAccountId]);
+  const loadAccountsForSuggestion = useCallback(
+    async (s: SmsTxSuggestion) => {
+      if (!user?.id) return;
+      const { data } = await (supabase as any)
+        .from('bank_accounts')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: true });
+      const list = (data ?? []) as BankAccount[];
+      setAccounts(list);
+      if (list.length === 0) {
+        setSelectedAccountId(null);
+        return;
+      }
+      const route = matchBankAccountToSms(list, s.rawBody, s.senderAddress ?? '');
+      setSelectedAccountId(route?.accountId ?? list[0].id);
+    },
+    [user?.id]
+  );
 
   // Pre-fill fields whenever a new suggestion arrives
   useEffect(() => {
@@ -68,8 +76,8 @@ export default function PaymentCaptureModal() {
     setNote(s.note ?? '');
     setReference(s.reference ?? '');
     setTxDate(s.transaction_date);
-    loadAccounts();
-  }, [pending]);
+    void loadAccountsForSuggestion(s);
+  }, [pending, loadAccountsForSuggestion]);
 
   const handleSave = async () => {
     if (!user?.id || !selectedAccountId) return;
@@ -84,6 +92,7 @@ export default function PaymentCaptureModal() {
       return;
     }
     setSaving(true);
+    await ensureSession(session);
     const result = await addAccountTransaction(user.id, {
       bank_account_id: selectedAccountId,
       type: pending!.suggestion.type,

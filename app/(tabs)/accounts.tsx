@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   StyleSheet, ScrollView, View, Text, Pressable,
   TextInput, Alert, ActivityIndicator, Modal, SafeAreaView,
@@ -39,9 +39,10 @@ import { pickReceiptImage, captureReceiptPhoto, extractReceiptData } from '@/lib
 import {
   isAndroidSmsImportSupported,
   requestReadSmsPermission,
-  listInboxSms,
+  listAllInboxSms,
 } from '@/lib/androidSms';
 import { suggestTransactionFromSms, isLikelyTrustedPaymentSender, type SmsTxSuggestion } from '@/lib/mpesaSmsParser';
+import { getAccountNameById, matchBankAccountToSms } from '@/lib/smsAccountMatch';
 import { normalizeTransactionRef } from '@/lib/transactionRefs';
 import { parseTransactionCsv, type CsvTxSuggestion } from '@/lib/csvTransactionImport';
 
@@ -111,7 +112,8 @@ export default function AccountsScreen() {
   const [smsRows, setSmsRows] = useState<SmsTxSuggestion[]>([]);
   const [smsSelected, setSmsSelected] = useState<Record<string, boolean>>({});
   const [smsImporting, setSmsImporting] = useState(false);
-  const [smsStrictSenders, setSmsStrictSenders] = useState(true);
+  /** Off = parse every inbox SMS that looks like a payment (full scan). On = only trusted bank/M-Pesa senders. */
+  const [smsStrictSenders, setSmsStrictSenders] = useState(false);
   const [smsScanMeta, setSmsScanMeta] = useState<string | null>(null);
   const [showCsvImport, setShowCsvImport] = useState(false);
   const [csvRows, setCsvRows] = useState<CsvTxSuggestion[]>([]);
@@ -367,8 +369,7 @@ export default function AccountsScreen() {
         return;
       }
       const existingRefs = await fetchReferenceKeysForAccount(selectedAccount.id);
-      const minDate = Date.now() - 120 * 86400000;
-      const raw = await listInboxSms(500, minDate);
+      const raw = await listAllInboxSms();
       const seenIds = new Set<string>();
       const batchRefs = new Set<string>();
       const suggestions: SmsTxSuggestion[] = [];
@@ -390,6 +391,8 @@ export default function AccountsScreen() {
         const sug = suggestTransactionFromSms(id, body, row.date);
         if (!sug) continue;
 
+        const withSender: SmsTxSuggestion = { ...sug, senderAddress: addr };
+
         const refKey = normalizeTransactionRef(sug.reference);
         if (refKey) {
           if (existingRefs.has(refKey)) {
@@ -404,7 +407,7 @@ export default function AccountsScreen() {
         }
 
         seenIds.add(id);
-        suggestions.push(sug);
+        suggestions.push(withSender);
       }
 
       suggestions.sort(
@@ -413,7 +416,7 @@ export default function AccountsScreen() {
       );
       setSmsRows(suggestions);
       const init: Record<string, boolean> = {};
-      for (const s of suggestions) init[s.smsId] = true;
+      for (const s of suggestions) init[String(s.smsId)] = true;
       setSmsSelected(init);
 
       const meta = t('sms_import_stats')
@@ -461,7 +464,7 @@ export default function AccountsScreen() {
       setCsvParseInfo(summary + warn);
       setCsvRows(result.rows);
       const init: Record<string, boolean> = {};
-      for (const r of result.rows) init[r.rowId] = true;
+      for (const r of result.rows) init[String(r.rowId)] = true;
       setCsvSelected(init);
       if (result.rows.length === 0) {
         Alert.alert('', result.warnings[0] ?? t('csv_import_empty'));
@@ -474,12 +477,18 @@ export default function AccountsScreen() {
   };
 
   const toggleCsvRow = (id: string) => {
-    setCsvSelected((prev) => ({ ...prev, [id]: !prev[id] }));
+    const key = String(id);
+    setCsvSelected((prev) => ({ ...prev, [key]: !prev[key] }));
   };
+
+  const csvImportSelectedCount = useMemo(
+    () => csvRows.filter((r) => !!csvSelected[String(r.rowId)]).length,
+    [csvRows, csvSelected]
+  );
 
   const importSelectedCsv = async () => {
     if (!selectedAccount || !user?.id) return;
-    const picked = csvRows.filter((r) => csvSelected[r.rowId]);
+    const picked = csvRows.filter((r) => !!csvSelected[String(r.rowId)]);
     if (picked.length === 0) {
       Alert.alert(t('error'), t('sms_import_none_selected'));
       return;
@@ -503,7 +512,9 @@ export default function AccountsScreen() {
       );
     }
     setCsvImporting(true);
+    await ensureSession(session);
     let okCount = 0;
+    let lastErr: string | null = null;
     for (const s of toSave) {
       const r = await addAccountTransaction(user.id, {
         bank_account_id: selectedAccount.id,
@@ -514,8 +525,13 @@ export default function AccountsScreen() {
         transaction_date: s.transaction_date,
       });
       if (r.success) okCount += 1;
+      else if (!lastErr) lastErr = r.error ?? null;
     }
     setCsvImporting(false);
+    if (okCount === 0) {
+      Alert.alert(t('error'), lastErr ?? t('error'));
+      return;
+    }
     setShowCsvImport(false);
     loadTransactions();
     const list = await loadAccounts();
@@ -527,12 +543,18 @@ export default function AccountsScreen() {
   };
 
   const toggleSmsRow = (id: string) => {
-    setSmsSelected((prev) => ({ ...prev, [id]: !prev[id] }));
+    const key = String(id);
+    setSmsSelected((prev) => ({ ...prev, [key]: !prev[key] }));
   };
+
+  const smsImportSelectedCount = useMemo(
+    () => smsRows.filter((r) => !!smsSelected[String(r.smsId)]).length,
+    [smsRows, smsSelected]
+  );
 
   const importSelectedSms = async () => {
     if (!selectedAccount || !user?.id) return;
-    const picked = smsRows.filter((r) => smsSelected[r.smsId]);
+    const picked = smsRows.filter((r) => !!smsSelected[String(r.smsId)]);
     if (picked.length === 0) {
       Alert.alert(t('error'), t('sms_import_none_selected'));
       return;
@@ -556,10 +578,14 @@ export default function AccountsScreen() {
       );
     }
     setSmsImporting(true);
+    await ensureSession(session);
     let okCount = 0;
+    let lastErr: string | null = null;
     for (const s of toSave) {
+      const route = matchBankAccountToSms(accounts, s.rawBody, s.senderAddress ?? '');
+      const targetId = route?.accountId ?? selectedAccount.id;
       const r = await addAccountTransaction(user.id, {
-        bank_account_id: selectedAccount.id,
+        bank_account_id: targetId,
         type: s.type,
         amount: s.amount,
         reference: s.reference,
@@ -567,8 +593,13 @@ export default function AccountsScreen() {
         transaction_date: s.transaction_date,
       });
       if (r.success) okCount += 1;
+      else if (!lastErr) lastErr = r.error ?? null;
     }
     setSmsImporting(false);
+    if (okCount === 0) {
+      Alert.alert(t('error'), lastErr ?? t('error'));
+      return;
+    }
     setShowSmsImport(false);
     loadTransactions();
     const list = await loadAccounts();
@@ -1173,11 +1204,24 @@ export default function AccountsScreen() {
         </SafeAreaView>
       </Modal>
 
-      <Modal visible={showSmsImport} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowSmsImport(false)}>
+      <Modal
+        visible={showSmsImport}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => {
+          const picked = smsRows.filter((r) => !!smsSelected[String(r.smsId)]);
+          if (picked.length > 0) void importSelectedSms();
+          else setShowSmsImport(false);
+        }}>
         <SafeAreaView style={[styles.modalContainer, { backgroundColor: colors.background }]}>
           <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
             <Text style={[styles.modalTitle, { color: colors.text }]}>{t('sms_import_title')}</Text>
-            <Pressable onPress={() => setShowSmsImport(false)}>
+            <Pressable
+              onPress={() => {
+                const picked = smsRows.filter((r) => !!smsSelected[String(r.smsId)]);
+                if (picked.length > 0) void importSelectedSms();
+                else setShowSmsImport(false);
+              }}>
               <Text style={[styles.modalClose, { color: colors.tint }]}>{t('done')}</Text>
             </Pressable>
           </View>
@@ -1185,6 +1229,11 @@ export default function AccountsScreen() {
             {selectedAccount?.name ? `${selectedAccount.name} · ` : ''}
             {t('sms_import_hint')}
           </Text>
+          {smsRows.length > 0 && (
+            <Text style={[styles.smsMultiselectHint, { color: colors.text }]}>
+              {t('sms_import_multiselect_hint')}
+            </Text>
+          )}
           <View style={[styles.smsStrictRow, { borderColor: colors.border, backgroundColor: colors.card }]}>
             <View style={{ flex: 1, paddingRight: 12 }}>
               <Text style={[styles.smsStrictTitle, { color: colors.text }]}>{t('sms_strict_senders')}</Text>
@@ -1210,24 +1259,27 @@ export default function AccountsScreen() {
             <View style={styles.smsSelectRow}>
               <Pressable onPress={() => {
                 const all: Record<string, boolean> = {};
-                for (const s of smsRows) all[s.smsId] = true;
+                for (const s of smsRows) all[String(s.smsId)] = true;
                 setSmsSelected(all);
               }}>
                 <Text style={{ color: colors.tint, fontWeight: '700' }}>{t('sms_import_select_all')}</Text>
               </Pressable>
               <Pressable onPress={() => {
                 const none: Record<string, boolean> = {};
-                for (const s of smsRows) none[s.smsId] = false;
+                for (const s of smsRows) none[String(s.smsId)] = false;
                 setSmsSelected(none);
               }}>
                 <Text style={{ color: colors.textSecondary, fontWeight: '700' }}>{t('sms_import_clear')}</Text>
               </Pressable>
+              <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '600' }}>
+                {t('sms_import_selected_count').replace('{n}', String(smsImportSelectedCount))}
+              </Text>
             </View>
           )}
           <FlatList
             style={{ flex: 1 }}
             data={smsRows}
-            keyExtractor={(item) => item.smsId}
+            keyExtractor={(item) => String(item.smsId)}
             contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
             ListEmptyComponent={
               smsLoading ? (
@@ -1235,10 +1287,11 @@ export default function AccountsScreen() {
               ) : null
             }
             renderItem={({ item }) => {
-              const on = !!smsSelected[item.smsId];
+              const key = String(item.smsId);
+              const on = !!smsSelected[key];
               return (
                 <Pressable
-                  onPress={() => toggleSmsRow(item.smsId)}
+                  onPress={() => toggleSmsRow(key)}
                   style={[
                     styles.smsCard,
                     {
@@ -1247,6 +1300,11 @@ export default function AccountsScreen() {
                       borderWidth: on ? 2 : 1,
                     },
                   ]}>
+                  <View style={styles.smsCardRow}>
+                    <View style={[styles.smsCheckbox, { borderColor: on ? colors.tint : colors.border, backgroundColor: on ? colors.tint : 'transparent' }]}>
+                      {on ? <Text style={styles.smsCheckboxMark}>✓</Text> : null}
+                    </View>
+                    <View style={styles.smsCardBody}>
                   <View style={styles.smsCardTop}>
                     <Text style={[styles.smsCardAmount, { color: item.type === 'deposit' ? colors.positive : colors.negative }]}>
                       {item.type === 'deposit' ? '+' : '−'}
@@ -1265,6 +1323,18 @@ export default function AccountsScreen() {
                   <Text style={[styles.smsCardPreview, { color: colors.textSecondary }]} numberOfLines={3}>
                     {item.preview}
                   </Text>
+                  {(() => {
+                    const route = matchBankAccountToSms(accounts, item.rawBody, item.senderAddress ?? '');
+                    const name = route ? getAccountNameById(accounts, route.accountId) : null;
+                    if (!name) return null;
+                    return (
+                      <Text style={{ color: colors.tint, fontSize: 12, fontWeight: '600', marginTop: 6 }} numberOfLines={1}>
+                        {t('sms_import_route_account').replace('{name}', name)}
+                      </Text>
+                    );
+                  })()}
+                    </View>
+                  </View>
                 </Pressable>
               );
             }}
@@ -1272,13 +1342,15 @@ export default function AccountsScreen() {
           {smsRows.length > 0 && (
             <View style={[styles.smsFooter, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
               <Pressable
-                style={[styles.saveBtn, { backgroundColor: colors.tint, flex: 1 }]}
+                style={[styles.saveBtn, { backgroundColor: colors.tint, flex: 1, opacity: smsImportSelectedCount === 0 ? 0.5 : 1 }]}
                 onPress={importSelectedSms}
-                disabled={smsImporting}>
+                disabled={smsImporting || smsImportSelectedCount === 0}>
                 {smsImporting ? (
                   <ActivityIndicator color="#fff" />
                 ) : (
-                  <Text style={styles.saveBtnText}>{t('sms_import_add')}</Text>
+                  <Text style={styles.saveBtnText}>
+                    {t('sms_import_save_count').replace('{n}', String(smsImportSelectedCount))}
+                  </Text>
                 )}
               </Pressable>
             </View>
@@ -1286,11 +1358,24 @@ export default function AccountsScreen() {
         </SafeAreaView>
       </Modal>
 
-      <Modal visible={showCsvImport} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowCsvImport(false)}>
+      <Modal
+        visible={showCsvImport}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => {
+          const picked = csvRows.filter((r) => !!csvSelected[String(r.rowId)]);
+          if (picked.length > 0) void importSelectedCsv();
+          else setShowCsvImport(false);
+        }}>
         <SafeAreaView style={[styles.modalContainer, { backgroundColor: colors.background }]}>
           <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
             <Text style={[styles.modalTitle, { color: colors.text }]}>{t('csv_import_title')}</Text>
-            <Pressable onPress={() => setShowCsvImport(false)}>
+            <Pressable
+              onPress={() => {
+                const picked = csvRows.filter((r) => !!csvSelected[String(r.rowId)]);
+                if (picked.length > 0) void importSelectedCsv();
+                else setShowCsvImport(false);
+              }}>
               <Text style={[styles.modalClose, { color: colors.tint }]}>{t('done')}</Text>
             </Pressable>
           </View>
@@ -1298,6 +1383,11 @@ export default function AccountsScreen() {
             {selectedAccount?.name ? `${selectedAccount.name} · ` : ''}
             {t('csv_import_hint')}
           </Text>
+          {csvRows.length > 0 && (
+            <Text style={[styles.smsMultiselectHint, { color: colors.text }]}>
+              {t('sms_import_multiselect_hint')}
+            </Text>
+          )}
           <Pressable
             style={[styles.saveBtn, { backgroundColor: colors.tint, marginHorizontal: 20, marginBottom: 12 }]}
             onPress={pickCsvFile}
@@ -1312,7 +1402,7 @@ export default function AccountsScreen() {
               <Pressable
                 onPress={() => {
                   const all: Record<string, boolean> = {};
-                  for (const s of csvRows) all[s.rowId] = true;
+                  for (const s of csvRows) all[String(s.rowId)] = true;
                   setCsvSelected(all);
                 }}>
                 <Text style={{ color: colors.tint, fontWeight: '700' }}>{t('sms_import_select_all')}</Text>
@@ -1320,17 +1410,20 @@ export default function AccountsScreen() {
               <Pressable
                 onPress={() => {
                   const none: Record<string, boolean> = {};
-                  for (const s of csvRows) none[s.rowId] = false;
+                  for (const s of csvRows) none[String(s.rowId)] = false;
                   setCsvSelected(none);
                 }}>
                 <Text style={{ color: colors.textSecondary, fontWeight: '700' }}>{t('sms_import_clear')}</Text>
               </Pressable>
+              <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '600' }}>
+                {t('sms_import_selected_count').replace('{n}', String(csvImportSelectedCount))}
+              </Text>
             </View>
           )}
           <FlatList
             style={{ flex: 1 }}
             data={csvRows}
-            keyExtractor={(item) => item.rowId}
+            keyExtractor={(item) => String(item.rowId)}
             contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
             ListEmptyComponent={
               csvLoading ? (
@@ -1338,10 +1431,11 @@ export default function AccountsScreen() {
               ) : null
             }
             renderItem={({ item }) => {
-              const on = !!csvSelected[item.rowId];
+              const key = String(item.rowId);
+              const on = !!csvSelected[key];
               return (
                 <Pressable
-                  onPress={() => toggleCsvRow(item.rowId)}
+                  onPress={() => toggleCsvRow(key)}
                   style={[
                     styles.smsCard,
                     {
@@ -1350,6 +1444,11 @@ export default function AccountsScreen() {
                       borderWidth: on ? 2 : 1,
                     },
                   ]}>
+                  <View style={styles.smsCardRow}>
+                    <View style={[styles.smsCheckbox, { borderColor: on ? colors.tint : colors.border, backgroundColor: on ? colors.tint : 'transparent' }]}>
+                      {on ? <Text style={styles.smsCheckboxMark}>✓</Text> : null}
+                    </View>
+                    <View style={styles.smsCardBody}>
                   <View style={styles.smsCardTop}>
                     <Text style={[styles.smsCardAmount, { color: item.type === 'deposit' ? colors.positive : colors.negative }]}>
                       {item.type === 'deposit' ? '+' : '−'}
@@ -1368,6 +1467,8 @@ export default function AccountsScreen() {
                   <Text style={[styles.smsCardPreview, { color: colors.textSecondary }]} numberOfLines={3}>
                     {item.preview}
                   </Text>
+                    </View>
+                  </View>
                 </Pressable>
               );
             }}
@@ -1375,13 +1476,15 @@ export default function AccountsScreen() {
           {csvRows.length > 0 && (
             <View style={[styles.smsFooter, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
               <Pressable
-                style={[styles.saveBtn, { backgroundColor: colors.tint, flex: 1 }]}
+                style={[styles.saveBtn, { backgroundColor: colors.tint, flex: 1, opacity: csvImportSelectedCount === 0 ? 0.5 : 1 }]}
                 onPress={importSelectedCsv}
-                disabled={csvImporting}>
+                disabled={csvImporting || csvImportSelectedCount === 0}>
                 {csvImporting ? (
                   <ActivityIndicator color="#fff" />
                 ) : (
-                  <Text style={styles.saveBtnText}>{t('sms_import_add')}</Text>
+                  <Text style={styles.saveBtnText}>
+                    {t('sms_import_save_count').replace('{n}', String(csvImportSelectedCount))}
+                  </Text>
                 )}
               </Pressable>
             </View>
@@ -1522,6 +1625,20 @@ const styles = StyleSheet.create({
   smsScanMeta: { fontSize: 11, lineHeight: 16, marginHorizontal: 20, marginBottom: 8 },
   smsSelectRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 20, marginBottom: 12 },
   smsCard: { borderRadius: 14, padding: 14, marginBottom: 10 },
+  smsMultiselectHint: { fontSize: 13, fontWeight: '600', marginHorizontal: 20, marginBottom: 10, lineHeight: 18 },
+  smsCardRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  smsCheckbox: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+    flexShrink: 0,
+  },
+  smsCheckboxMark: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  smsCardBody: { flex: 1, minWidth: 0 },
   smsCardTop: { marginBottom: 6 },
   smsCardAmount: { fontSize: 18, fontWeight: '800' },
   smsCardType: { fontSize: 12, fontWeight: '600', marginTop: 2 },

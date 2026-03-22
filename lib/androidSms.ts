@@ -35,10 +35,15 @@ export async function requestReadSmsPermission(): Promise<boolean> {
   }
 }
 
-/**
- * Load recent inbox SMS (newest first per native implementation).
- */
-export function listInboxSms(maxCount: number, minDateMs?: number): Promise<InboxSmsRow[]> {
+const PAGE_SIZE = 500;
+/** Safety cap: ~25k messages max (50 pages × 500) — avoids runaway memory on huge inboxes */
+const MAX_SMS_PAGES = 50;
+
+function listInboxSmsPage(
+  indexFrom: number,
+  maxCount: number,
+  minDateMs?: number
+): Promise<InboxSmsRow[]> {
   return new Promise((resolve, reject) => {
     if (Platform.OS !== 'android') {
       resolve([]);
@@ -59,7 +64,7 @@ export function listInboxSms(maxCount: number, minDateMs?: number): Promise<Inbo
     const filter: Record<string, string | number> = {
       box: 'inbox',
       maxCount,
-      indexFrom: 0,
+      indexFrom,
     };
     if (minDateMs != null) filter.minDate = minDateMs;
 
@@ -76,4 +81,46 @@ export function listInboxSms(maxCount: number, minDateMs?: number): Promise<Inbo
       }
     );
   });
+}
+
+/**
+ * Load a slice of inbox SMS (newest first per native implementation).
+ * @param maxCount max rows in this request
+ * @param minDateMs optional lower bound on message date (omit for entire history)
+ * @param indexFrom pagination offset (default 0)
+ */
+export function listInboxSms(
+  maxCount: number,
+  minDateMs?: number,
+  indexFrom = 0
+): Promise<InboxSmsRow[]> {
+  return listInboxSmsPage(indexFrom, maxCount, minDateMs);
+}
+
+/**
+ * Load **all** inbox messages by paginating until no more rows (no date filter).
+ * Deduplicates by `_id`. Stops after MAX_SMS_PAGES pages for safety.
+ */
+export async function listAllInboxSms(): Promise<InboxSmsRow[]> {
+  if (Platform.OS !== 'android') return [];
+
+  const all: InboxSmsRow[] = [];
+  const seen = new Set<string>();
+
+  for (let page = 0; page < MAX_SMS_PAGES; page++) {
+    const indexFrom = page * PAGE_SIZE;
+    const batch = await listInboxSmsPage(indexFrom, PAGE_SIZE);
+    if (batch.length === 0) break;
+
+    for (const row of batch) {
+      const id = String(row._id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      all.push(row);
+    }
+
+    if (batch.length < PAGE_SIZE) break;
+  }
+
+  return all;
 }

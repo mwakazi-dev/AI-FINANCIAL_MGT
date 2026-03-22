@@ -13,14 +13,43 @@ export interface SmsTxSuggestion {
   transaction_date: string;
   preview: string;
   rawBody: string;
+  /** SMS sender address (when available) — used to route to the right bank account */
+  senderAddress?: string;
 }
 
+/**
+ * Parse currency amount from SMS body.
+ * Supports: KES/Ksh, USD/$, EUR/€, GBP/£, UGX, TZS, NGN/₦, ZAR/R,
+ * GHS/GH₵, INR/₹, RWF, and generic "Amount: 1,234.56" patterns.
+ */
 function parseAmount(text: string): number | null {
   const patterns: RegExp[] = [
+    // East Africa
     /Ksh\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
     /KES\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
     /(?:^|\s)([\d,]+(?:\.\d{1,2})?)\s*Ksh/i,
     /(?:^|\s)([\d,]+(?:\.\d{1,2})?)\s*KES/i,
+    /UGX\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /TZS\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /RWF\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    // West / South Africa
+    /NGN\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /₦\s*([\d,]+(?:\.\d{1,2})?)/,
+    /GHS\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /GH₵\s*([\d,]+(?:\.\d{1,2})?)/,
+    /ZAR\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /(?:^|\s)R\s?([\d,]+(?:\.\d{1,2})?)\s/,
+    // International
+    /USD\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /\$\s*([\d,]+(?:\.\d{1,2})?)/,
+    /EUR\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /€\s*([\d,]+(?:\.\d{1,2})?)/,
+    /GBP\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /£\s*([\d,]+(?:\.\d{1,2})?)/,
+    /INR\.?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /₹\s*([\d,]+(?:\.\d{1,2})?)/,
+    // Generic: "Amount: 1,234.56" or "Amount 1234"
+    /\bamount[:\s]+(?:[A-Z]{2,4}\s?)?([\d,]+(?:\.\d{1,2})?)/i,
   ];
   for (const re of patterns) {
     const m = text.match(re);
@@ -32,23 +61,69 @@ function parseAmount(text: string): number | null {
   return null;
 }
 
+/**
+ * Extract transaction reference / ID from SMS body.
+ * Covers M-Pesa "XXXX Confirmed", Ref:, TxnID:, Transaction ID, etc.
+ */
 function parseReference(text: string): string | null {
-  const m = text.trim().match(/^([A-Z0-9]{4,})\s+Confirmed\.?/i);
-  return m?.[1] ?? null;
+  // M-Pesa: "QHJ7X2K1LP Confirmed."
+  const mpesa = text.trim().match(/^([A-Z0-9]{4,})\s+Confirmed\.?/i);
+  if (mpesa?.[1]) return mpesa[1];
+
+  // "Ref: ABC123" or "Ref No: ABC123" or "Reference: ABC123"
+  const ref = text.match(/\bRef(?:erence)?(?:\s*(?:No|#|ID))?[:\s]+([A-Z0-9/-]{4,})/i);
+  if (ref?.[1]) return ref[1];
+
+  // "TxnID: 12345" or "Transaction ID: ABC123"
+  const txn = text.match(/\b(?:Txn|Transaction)\s*(?:ID|No)?[:\s]+([A-Z0-9/-]{4,})/i);
+  if (txn?.[1]) return txn[1];
+
+  return null;
 }
 
-/** M-Pesa date: on DD/MM/YY or DD/MM/YYYY */
+/**
+ * Extract date from SMS body. Supports:
+ * - "on DD/MM/YY" (M-Pesa)
+ * - "DD-MM-YYYY", "DD/MM/YYYY"
+ * - "DD-Mon-YYYY" e.g. "17-Mar-2026"
+ * - "YYYY-MM-DD" (ISO)
+ */
 function parseInlineDate(text: string): string | null {
-  const m = text.match(/\bon\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/i);
-  if (!m) return null;
-  const d = parseInt(m[1], 10);
-  const mo = parseInt(m[2], 10);
-  let y = parseInt(m[3], 10);
-  if (y < 100) y += 2000;
-  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-  const mm = String(mo).padStart(2, '0');
-  const dd = String(d).padStart(2, '0');
-  return `${y}-${mm}-${dd}`;
+  const MONTHS: Record<string, number> = {
+    jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+    jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+  };
+
+  // "on DD/MM/YY" or just "DD/MM/YY" or "DD-MM-YYYY"
+  const dmy = text.match(/\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})\b/);
+  if (dmy) {
+    let d = parseInt(dmy[1], 10);
+    let mo = parseInt(dmy[2], 10);
+    let y = parseInt(dmy[3], 10);
+    if (y < 100) y += 2000;
+    if (mo > 12 && d <= 12) { const t = d; d = mo; mo = t; }
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  // "DD-Mon-YYYY" e.g. "17-Mar-2026" or "17 Mar 2026"
+  const namedMonth = text.match(/\b(\d{1,2})[\s-]([A-Za-z]{3})[\s-](\d{2,4})\b/);
+  if (namedMonth) {
+    const d = parseInt(namedMonth[1], 10);
+    const mo = MONTHS[namedMonth[2].toLowerCase().slice(0, 3)];
+    let y = parseInt(namedMonth[3], 10);
+    if (y < 100) y += 2000;
+    if (mo && d >= 1 && d <= 31) {
+      return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  // ISO "YYYY-MM-DD"
+  const iso = text.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+
+  return null;
 }
 
 function msToYmd(ms: number): string {
@@ -66,24 +141,33 @@ function shortNoteFromBody(body: string, maxLen: number): string {
 }
 
 /**
- * Infer deposit vs withdrawal from common M-Pesa wording.
- * Transfers between app accounts are not detected here (always M-Pesa ↔ world).
+ * Infer deposit vs withdrawal from SMS wording.
+ * Covers M-Pesa, Equity, KCB, NCBA, Stanbic, GTBank, Access, FirstBank,
+ * Standard Chartered, and generic bank alert patterns worldwide.
  */
 function inferType(body: string): 'deposit' | 'withdrawal' | null {
   const t = body;
   const lower = t.toLowerCase();
 
+  // ── Deposit signals ──
   const receiveSignals =
     /\byou have received\b/i.test(t) ||
-    /\breceived\s+ksh/i.test(t) ||
-    /\bmoney\s+has\s+been\s+sent\s+to\s+you\b/i.test(lower) ||
+    /\breceived\b/i.test(t) ||
     /\bhas\s+been\s+credited\b/i.test(lower) ||
-    /\bcredited\s+with\b/i.test(lower);
+    /\bcredited\s+with\b/i.test(lower) ||
+    /\bcredited\s+to\b/i.test(lower) ||
+    /\bcr[:\s]/i.test(t) ||
+    /\bdeposit\b/i.test(lower) ||
+    /\bincoming\s+(transfer|payment)\b/i.test(lower) ||
+    /\btransfer\s+from\b/i.test(lower) ||
+    /\bmoney\s+has\s+been\s+sent\s+to\s+you\b/i.test(lower) ||
+    /\bsent\s+to\s+you\b/i.test(lower) ||
+    /\byour\s+a\/c.*credited\b/i.test(lower) ||
+    /\baccount.*credited\b/i.test(lower) ||
+    /\bsalary\b/i.test(lower);
 
-  if (receiveSignals) return 'deposit';
-
+  // ── Withdrawal signals ──
   const sendSignals =
-    /\bksh[\d.,\s]+\s+sent\s+to\b/i.test(t) ||
     /\bsent\s+to\b/i.test(lower) ||
     /\bpaid\s+to\b/i.test(lower) ||
     /\bpaybill\b/i.test(lower) ||
@@ -93,14 +177,35 @@ function inferType(body: string): 'deposit' | 'withdrawal' | null {
     /\bairtime\b/i.test(lower) ||
     /\bfuliza\b/i.test(lower) ||
     /\bwithdrawn\b/i.test(lower) ||
-    /\bpayment\s+of\b/i.test(lower);
+    /\bwithdrawal\b/i.test(lower) ||
+    /\bpayment\s+of\b/i.test(lower) ||
+    /\bhas\s+been\s+debited\b/i.test(lower) ||
+    /\bdebited\s+with\b/i.test(lower) ||
+    /\bdebited\s+from\b/i.test(lower) ||
+    /\bdr[:\s]/i.test(t) ||
+    /\bpurchase\b/i.test(lower) ||
+    /\btransfer\s+to\b/i.test(lower) ||
+    /\byour\s+a\/c.*debited\b/i.test(lower) ||
+    /\baccount.*debited\b/i.test(lower) ||
+    /\bspent\b/i.test(lower) ||
+    /\bcharge\b/i.test(lower) ||
+    /\batm\b/i.test(lower) ||
+    /\bpos\b/i.test(lower);
 
-  if (sendSignals) {
-    if (/\bsent\s+to\s+you\b/i.test(t)) return 'deposit';
+  // Deposit takes priority when both match (e.g. "sent to you" contains "sent to")
+  if (receiveSignals && !sendSignals) return 'deposit';
+  if (sendSignals && !receiveSignals) return 'withdrawal';
+
+  // Both matched — use more specific tie-breakers
+  if (receiveSignals && sendSignals) {
+    if (/\bcredited\b/i.test(lower)) return 'deposit';
+    if (/\bdebited\b/i.test(lower)) return 'withdrawal';
+    if (/\breceived\b/i.test(lower)) return 'deposit';
     return 'withdrawal';
   }
 
-  if (/confirmed/i.test(t) && /mpesa|m-pesa|safaricom/i.test(lower)) {
+  // M-Pesa confirmed fallback
+  if (/confirmed/i.test(t)) {
     if (/\breceiv/i.test(t)) return 'deposit';
     if (/\bsent\b/i.test(t) || /\bpaid\b/i.test(t)) return 'withdrawal';
   }
@@ -109,20 +214,44 @@ function inferType(body: string): 'deposit' | 'withdrawal' | null {
 }
 
 /**
- * Stricter SMS filter: sender looks like M-Pesa, Safaricom, common KE bank short codes,
- * or numeric short code; or empty address but body clearly M-Pesa/bank payment.
+ * Checks whether the SMS sender looks like a bank or mobile money provider.
+ * Covers M-Pesa, Kenyan banks, Nigerian banks, South African banks,
+ * East African banks, international banks, and generic short codes.
  */
 export function isLikelyTrustedPaymentSender(address: string, body: string): boolean {
   const raw = (address ?? '').trim();
   const a = raw.toLowerCase().replace(/\s+/g, '');
   const b = (body ?? '').toLowerCase();
 
-  if (/mpesa|m-pesa|safaricom|safcom|safaricomplc/.test(a)) return true;
-  if (/equity|kcb|ncba|absa|co-op|coop|dtb|stanbic|i&m|imbank|familybank|sbm|scbk/i.test(a)) return true;
-  if (/^\d{4,6}$/.test(a)) return true;
-  if (/^\+?\d{10,15}$/.test(a) && /(mpesa|ksh|kes|safaricom|confirmed)/.test(b)) return true;
+  // Mobile money
+  if (/mpesa|m-pesa|safaricom|safcom|airtel\s?money|tigo\s?pesa|mtn\s?money|orange\s?money|ecocash|opay/i.test(a)) return true;
 
-  if (!raw && /(mpesa|m-pesa|safaricom).*\bksh|confirmed.*\bksh|\bksh.*confirmed/.test(b)) return true;
+  // Kenya
+  if (/equity|kcb|ncba|absa|co-?op|dtb|stanbic|i&m|imbank|familybank|sbm|scbk|sidian|guardian/i.test(a)) return true;
+
+  // Nigeria
+  if (/gtbank|gtb|accessbank|access|firstbank|fbn|uba|zenith|fidelity|sterling|wema|polaris|fcmb|ecobank|kuda|palmpay|moniepoint/i.test(a)) return true;
+
+  // South Africa
+  if (/fnb|nedbank|capitec|standardbank|investec|tymebank|african\s?bank|discovery\s?bank/i.test(a)) return true;
+
+  // Uganda / Tanzania / Rwanda / Ghana
+  if (/centenary|dfcu|stanbic|crdb|nmb|bk\s?group|calbank|gcb|fidelity/i.test(a)) return true;
+
+  // International / generic
+  if (/hsbc|citi|barclays|standard\s?chartered|sc\s?bank|chase|wells\s?fargo|boa|icici|hdfc|sbi|axis/i.test(a)) return true;
+
+  // Short codes (4-6 digits) — very common for bank alert senders
+  if (/^\d{4,6}$/.test(a)) return true;
+
+  // Alphanumeric short sender IDs like "KCB-BANK", "EQUITY", "EquityBk" etc.
+  if (/^[a-z0-9-]{2,12}$/i.test(raw) && raw.length <= 12 && !/^[+]?\d{7,}$/.test(raw)) return true;
+
+  // Long phone number, but body looks financial
+  if (/^\+?\d{10,15}$/.test(a) && /(credited|debited|transaction|transfer|payment|balance|a\/c|account|withdraw|deposit|ksh|kes|ngn|ugx|tzs|zar|ghs|inr)/.test(b)) return true;
+
+  // Empty sender but body is clearly financial
+  if (!raw && /(credited|debited|transaction|transfer|payment|balance|withdraw|deposit|confirmed.*\b(ksh|kes|ngn|\$|€|£|₦|₹))/.test(b)) return true;
 
   return false;
 }

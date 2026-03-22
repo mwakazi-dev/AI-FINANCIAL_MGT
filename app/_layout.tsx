@@ -7,7 +7,9 @@ import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useCallback, useState, useRef } from 'react';
 import { View, Text, ScrollView, Pressable, StyleSheet, LogBox, AppState, type AppStateStatus } from 'react-native';
+import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Suppress "Camera not available on simulator" - we handle it gracefully in receipt capture
 LogBox.ignoreLogs(['Camera not available']);
@@ -29,7 +31,12 @@ import AuthScreen from '@/components/AuthScreen';
 import TourOverlay from '@/components/TourOverlay';
 import AnimatedSplash from '@/components/AnimatedSplash';
 import PaymentCaptureModal from '@/components/PaymentCaptureModal';
-import { suggestTransactionFromSms } from '@/lib/mpesaSmsParser';
+import { suggestTransactionFromSms, isLikelyTrustedPaymentSender } from '@/lib/mpesaSmsParser';
+import {
+  isAndroidSmsImportSupported,
+  requestReadSmsPermission,
+  listInboxSms,
+} from '@/lib/androidSms';
 
 /** Shown when the app crashes so you can screenshot the error (no USB/adb needed). */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
@@ -132,39 +139,90 @@ function RootLayoutNav() {
   const [showSplash, setShowSplash] = useState(true);
   const [splashReady, setSplashReady] = useState(false);
 
-  // ── Clipboard detection ──────────────────────────────────────────────────
-  const lastClipboardRef = useRef<string>('');
+  // ── Auto-detect payment on foreground ─────────────────────────────────────
+  // Android: reads latest SMS directly (no copying needed)
+  // iOS / fallback: checks clipboard
+  const SEEN_SMS_KEY = 'valmo_seen_sms_ids';
   const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const lastClipboardRef = useRef<string>('');
+  const checkingRef = useRef(false);
 
-  const checkClipboard = useCallback(async () => {
-    if (!session) return;
+  const loadSeenSmsIds = useCallback(async (): Promise<Set<string>> => {
     try {
-      const text = await Clipboard.getStringAsync();
-      if (!text || text === lastClipboardRef.current || text.length > 2000) return;
-      lastClipboardRef.current = text;
-      const sug = suggestTransactionFromSms('clipboard-0', text, Date.now());
-      if (!sug) return;
-      setPending({ suggestion: sug, source: 'clipboard' });
+      const raw = await AsyncStorage.getItem(SEEN_SMS_KEY);
+      if (!raw) return new Set();
+      return new Set(JSON.parse(raw) as string[]);
     } catch {
-      // clipboard unavailable — ignore silently
+      return new Set();
     }
-  }, [session, setPending]);
+  }, []);
+
+  const saveSeenSmsId = useCallback(async (id: string) => {
+    try {
+      const seen = await loadSeenSmsIds();
+      seen.add(id);
+      const arr = [...seen].slice(-200);
+      await AsyncStorage.setItem(SEEN_SMS_KEY, JSON.stringify(arr));
+    } catch { /* ignore */ }
+  }, [loadSeenSmsIds]);
+
+  const checkForNewPayment = useCallback(async () => {
+    if (!session || checkingRef.current) return;
+    checkingRef.current = true;
+    try {
+      // Android: read latest inbox SMS automatically
+      if (Platform.OS === 'android' && isAndroidSmsImportSupported()) {
+        const hasPermission = await requestReadSmsPermission();
+        if (hasPermission) {
+          const fiveMinAgo = Date.now() - 24 * 60 * 60 * 1000;
+          const msgs = await listInboxSms(10, fiveMinAgo);
+          const seen = await loadSeenSmsIds();
+
+          for (const msg of msgs) {
+            const id = String(msg._id);
+            if (seen.has(id)) continue;
+            if (!isLikelyTrustedPaymentSender(msg.address ?? '', msg.body ?? '')) continue;
+            const sug = suggestTransactionFromSms(id, msg.body ?? '', msg.date);
+            if (!sug) continue;
+            await saveSeenSmsId(id);
+            setPending({ suggestion: { ...sug, senderAddress: msg.address ?? '' }, source: 'clipboard' });
+            return;
+          }
+        }
+      }
+
+      // iOS / fallback: check clipboard
+      const text = await Clipboard.getStringAsync();
+      if (text && text !== lastClipboardRef.current && text.length <= 2000) {
+        lastClipboardRef.current = text;
+        const sug = suggestTransactionFromSms('clipboard-0', text, Date.now());
+        if (sug) {
+          setPending({ suggestion: { ...sug, senderAddress: '' }, source: 'clipboard' });
+          return;
+        }
+      }
+    } catch {
+      // silently ignore
+    } finally {
+      checkingRef.current = false;
+    }
+  }, [session, setPending, loadSeenSmsIds, saveSeenSmsId]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
       const prev = appStateRef.current;
       appStateRef.current = next;
       if (prev.match(/inactive|background/) && next === 'active') {
-        checkClipboard();
+        checkForNewPayment();
       }
     });
     return () => sub.remove();
-  }, [checkClipboard]);
+  }, [checkForNewPayment]);
 
-  // Also check clipboard once when user first logs in (cold start with something in clipboard)
+  // Also check once on cold start / login
   useEffect(() => {
     if (session) {
-      const timer = setTimeout(checkClipboard, 1500);
+      const timer = setTimeout(checkForNewPayment, 1500);
       return () => clearTimeout(timer);
     }
   }, [!!session]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -213,7 +271,7 @@ function RootLayoutNav() {
         const sharedText = decodeURIComponent(String(parsed.queryParams.text));
         const sug = suggestTransactionFromSms('share-0', sharedText, Date.now());
         if (sug) {
-          setPending({ suggestion: sug, source: 'share' });
+          setPending({ suggestion: { ...sug, senderAddress: '' }, source: 'share' });
         }
         return;
       }
@@ -233,7 +291,7 @@ function RootLayoutNav() {
       if (parsed.path === 'share' && parsed.queryParams?.text) {
         const sharedText = decodeURIComponent(String(parsed.queryParams.text));
         const sug = suggestTransactionFromSms('share-cold-0', sharedText, Date.now());
-        if (sug) setPending({ suggestion: sug, source: 'share' });
+        if (sug) setPending({ suggestion: { ...sug, senderAddress: '' }, source: 'share' });
       }
     });
   }, [handleAuthCallback, setPending]);
